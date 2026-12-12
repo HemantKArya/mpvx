@@ -1,4 +1,4 @@
-// Optional in-process WireGuard transport for libmpv clients.
+// Built-in WireGuard transport for libmpv clients.
 package main
 
 /*
@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -186,9 +187,70 @@ func (t *tunnel) serve(c net.Conn) {
 
 var active sync.Map
 
-//export mpvx_wireguard_open
-func mpvx_wireguard_open(key, peer, endpoint, address, dns *C.char) *C.char {
-	t, err := start(C.GoString(key), C.GoString(peer), C.GoString(endpoint), C.GoString(address), C.GoString(dns))
+//export mpvx_wg_start
+func mpvx_wg_start(path *C.char) *C.char {
+	f, err := os.Open(C.GoString(path))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 65537))
+	if err != nil || len(data) > 65536 {
+		return nil
+	}
+	return openProfile(string(data))
+}
+
+func openProfile(profile string) *C.char {
+	fields := map[string]string{}
+	section := ""
+	for _, line := range strings.Split(profile, "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if line == "[Interface]" && section == "" || line == "[Peer]" && section == "[Interface]" {
+			section = line
+			continue
+		}
+		name, value, ok := strings.Cut(line, "=")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !ok || value == "" || fields[name] != "" {
+			return nil
+		}
+		switch section + name {
+		case "[Interface]Address", "[Interface]PrivateKey", "[Interface]DNS",
+			"[Peer]PublicKey", "[Peer]Endpoint":
+		case "[Peer]AllowedIPs":
+			if !strings.Contains(","+strings.ReplaceAll(value, " ", "")+",", ",0.0.0.0/0,") {
+				return nil
+			}
+		case "[Peer]PersistentKeepalive":
+			if value != "25" {
+				return nil
+			}
+		case "[Interface]MTU":
+			if value != "1280" {
+				return nil
+			}
+		default:
+			return nil
+		}
+		fields[name] = value
+	}
+	if fields["AllowedIPs"] == "" {
+		return nil
+	}
+	ip, err := netip.ParsePrefix(fields["Address"])
+	if err != nil {
+		return nil
+	}
+	return openRoute(fields["PrivateKey"], fields["PublicKey"], fields["Endpoint"], ip.Addr().String(), fields["DNS"])
+}
+
+func openRoute(key, peer, endpoint, address, dns string) *C.char {
+	t, err := start(key, peer, endpoint, address, dns)
 	if err != nil {
 		return nil
 	}

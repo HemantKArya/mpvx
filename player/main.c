@@ -50,6 +50,11 @@
 #include "common/msg_control.h"
 #include "common/stats.h"
 #include "common/global.h"
+#include "stream/network.h"
+#if HAVE_MPVX
+extern char *mpvx_wg_start(const char *path);
+extern void mpvx_wireguard_close(char *route);
+#endif
 #include "filters/f_decoder_wrapper.h"
 #include "options/parse_configfile.h"
 #include "options/parse_commandline.h"
@@ -208,6 +213,10 @@ void mp_destroy(struct MPContext *mpctx)
     mp_input_uninit(mpctx->input);
     mp_clipboard_destroy(mpctx->clipboard);
 
+#if HAVE_MPVX
+    if (mpctx->global->wireguard_route)
+        mpvx_wireguard_close(mpctx->global->wireguard_route);
+#endif
     uninit_libav(mpctx->global);
 
     mp_msg_uninit(mpctx->global);
@@ -380,6 +389,16 @@ int mp_initialize(struct MPContext *mpctx, char **options)
         m_config_set_profile(mpctx->mconfig, "pseudo-gui", 0);
     }
 
+#if HAVE_MPVX
+    const char *wg_path = opts->network_opts->wireguard_config;
+    if (wg_path && wg_path[0]) {
+        mpctx->global->wireguard_route = mpvx_wg_start(wg_path);
+        if (!mpctx->global->wireguard_route) {
+            MP_ERR(mpctx, "Cannot initialize WireGuard profile.\n");
+            return -1;
+        }
+    }
+#endif
     // Backup the default settings, which should not be stored in the resume
     // config files. This explicitly includes values set by config files and
     // the command line.

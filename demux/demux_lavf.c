@@ -46,6 +46,7 @@
 #include "common/tags.h"
 #include "common/av_common.h"
 #include "misc/bstr.h"
+#include "common/global.h"
 #include "misc/charset_conv.h"
 #include "misc/thread_tools.h"
 
@@ -1024,6 +1025,10 @@ static int nested_io_open(struct AVFormatContext *s, AVIOContext **pb,
                           s->protocol_whitelist, s->protocol_blacklist);
     mp_assert(r != 0 || curl_data != NULL);
 #endif
+    if (r == AVERROR(ENOSYS) && demuxer->global->wireguard_route &&
+        (bstr_case_startswith(bstr0(url), bstr0("https:")) ||
+         bstr_case_startswith(bstr0(url), bstr0("http:"))))
+        return AVERROR(EACCES);
     if (r == AVERROR(ENOSYS))
         r = priv->default_io_open(s, pb, url, flags, options);
 

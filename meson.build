@@ -1793,6 +1793,18 @@ if features['mpvx']
     assert(features['libcurl'], 'mpvx requires libcurl')
     target = get_option('mpvx-target')
     assert(not meson.is_cross_build() or target != '', 'set mpvx-target for cross builds')
+    wg = custom_target('mpvx-wireguard', output: host_machine.system() == 'android' ? 'libmpvxwg.so' : 'libmpvxwg.a',
+        input: files('mpvx/tunnel/main.go', 'mpvx/tunnel/go.mod', 'mpvx/tunnel/go.sum'),
+        command: [python, files('mpvx/tunnel/build.py'), find_program('go', native: true),
+                  target, '@OUTPUT@'], build_by_default: true)
+    dependencies += declare_dependency(link_with: wg)
+    if host_machine.system() == 'windows'
+        foreach lib : ['ws2_32', 'winmm', 'ntdll', 'bcrypt', 'iphlpapi', 'userenv']
+            dependencies += cc.find_library(lib)
+        endforeach
+    elif darwin
+        dependencies += dependency('appleframeworks', modules: ['Security', 'CoreFoundation'])
+    endif
     rust_args = target == '' ? [] : ['--target', target]
     sources += custom_target('mpvx-policy', input: 'mpvx/policy.rs', output: 'mpvx-policy.o',
         command: [find_program('rustc', native: true), '--edition=2021', '--crate-type=lib',
@@ -1866,7 +1878,10 @@ client_api_version = major + '.' + minor + '.0'
 
 libmpv = library('mpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
                  include_directories: incdir_public,
-                 link_args: cc.get_supported_link_arguments(['-Wl,-Bsymbolic']),
+                 # The embedded Go runtime owns threads beyond the last mpv handle.
+                 # Do not unmap their code when an application calls dlclose.
+                 link_args: cc.get_supported_link_arguments(['-Wl,-Bsymbolic']) +
+                     (features['mpvx'] and host_machine.system() == 'linux' ? ['-Wl,-z,nodelete'] : []),
                  version: client_api_version, install: get_option('libmpv'),
                  build_by_default: get_option('libmpv'))
 

@@ -26,6 +26,7 @@
 #include "misc/thread_tools.h"
 #include "stream.h"
 #include "network.h"
+#include "common/global.h"
 #include "options/m_config.h"
 #include "options/m_option.h"
 
@@ -330,6 +331,9 @@ static char *normalize_url(void *ta_parent, const char *filename)
 
 static int open_f(stream_t *stream)
 {
+    if (stream->global && stream->global->wireguard_route &&
+        stream->info->stream_origin == STREAM_ORIGIN_NET)
+        return STREAM_ERROR;
     AVIOContext *avio = NULL;
     int res = STREAM_ERROR;
     AVDictionary *dict = NULL;

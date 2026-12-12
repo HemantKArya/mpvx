@@ -32,11 +32,9 @@ and remains part of the iOS XCFramework.
 
 ## WireGuard artifacts
 
-The companion is optional. Linux x64 and Windows x64 use the binaries and
-headers in `mpvx-wireguard-x64`. macOS and Android include the library in
-their platform SDK. iOS distributes it as a separate XCFramework inside
-`mpvx-ios-frameworks`. Match the library and header to the target platform
-and architecture.
+Build with Go 1.26 and cgo. Linux, Windows, macOS and iOS link the
+WireGuard archive into mpvx. Android packages a required shared library
+alongside libmpv in each ABI directory. No separate download is needed.
 
 ## Mobile
 
@@ -53,7 +51,7 @@ includes AudioUnit and AVFoundation audio. Set `ao=avfoundation` to select
 the sample buffer renderer. Lua scripts run through LuaJIT in interpreter
 mode on iOS. Supply a CA file to curl
 on iOS. Validate CA handling on Android. Android archives include the JNI
-libraries under sdk/jniLibs. Exclude libmpvxwg.so if no tunnel is needed.
+libraries under sdk/jniLibs. Include both libraries for each selected ABI.
 
 ## Verification
 
@@ -90,6 +88,12 @@ W3C MP4 (0:52), W3Schools MP4 (0:10) and MDN MP4 (0:05). The other six
 failed or timed out. A downloaded W3C trailer served from a controlled HTTP
 origin with byte ranges returned the same 52-second duration and 26-second
 midpoint directly and across a local WireGuard peer.
+
+A fresh Cloudflare WARP profile also passed playback in Debian WSL using
+the packaged Linux mpvx binary. The W3C MP4 reported 0:52 and sought to
+0:26. Mux HLS reported 10:34 and sought to 5:17. Both were seekable and
+matched direct playback. The same WARP profile received no handshake
+replies from sit-server on UDP ports 2408, 443, 500 and 1701.
 
 For a fixed timeline use duration and seekable. Do not use the end of
 demuxer-cache-state.seekable-ranges or cache-duration as total duration.

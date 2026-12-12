@@ -1103,7 +1103,10 @@ static bool setup_curl(struct priv *p)
 
     if (p->net_opts->useragent && p->net_opts->useragent[0])
         SETOPT(CURLOPT_USERAGENT, p->net_opts->useragent);
-    if (p->net_opts->http_proxy && p->net_opts->http_proxy[0]) {
+    if (p->global->wireguard_route) {
+        SETOPT(CURLOPT_PROXY, p->global->wireguard_route);
+        SETOPT(CURLOPT_NOPROXY, "");
+    } else if (p->net_opts->http_proxy && p->net_opts->http_proxy[0]) {
         SETOPT(CURLOPT_PROXY, p->net_opts->http_proxy);
         // An explicit tunnel must take precedence over ambient NO_PROXY.
         if (!strncmp(p->net_opts->http_proxy, "socks5h://", 10))
@@ -1272,7 +1275,7 @@ static int curl_open(stream_t *s, const struct stream_open_args *args)
     }
 
     struct curl_opts *opts = mp_get_config_group(s, s->global, &curl_conf);
-    if (!opts->enabled)
+    if (!opts->enabled && !s->global->wireguard_route)
         return STREAM_NO_MATCH;
     if (curl_failed(s->global->curl, s->log, MSGL_ERR))
         return STREAM_NO_MATCH;
@@ -1490,7 +1493,7 @@ static int open_curl_transport(struct demuxer *demuxer, AVIOContext **pb_out,
         return AVERROR(ENOSYS);
 
     struct curl_opts *opts = mp_get_config_group(NULL, demuxer->global, &curl_conf);
-    bool enabled = opts->enabled;
+    bool enabled = opts->enabled || demuxer->global->wireguard_route;
     talloc_free(opts);
     if (!enabled)
         return AVERROR(ENOSYS);

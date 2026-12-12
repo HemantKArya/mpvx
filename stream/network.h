@@ -36,6 +36,7 @@ struct mp_network_opts {
     char *tls_key_file;
     double timeout;
     char *http_proxy;
+    char *wireguard_config;
 };
 
 extern const struct m_sub_options mp_network_conf;

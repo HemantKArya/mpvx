@@ -72,44 +72,33 @@ These switches can briefly interrupt playback. Both options default to off.
 
 ## Embedded WireGuard
 
-The optional Go library uses wireguard-go and a userspace IP stack. It runs
-in the app process without root, TUN permissions or a helper process. No Go
-runtime is loaded by libmpv itself. Build the companion with Go 1.26 and cgo.
+Every mpvx build requires Go 1.26 and cgo. Set a private profile path before
+initializing the player. Keep the file in app-private storage.
 
-    cd mpvx/tunnel
-    go test -race -timeout 45s .
-    go build -trimpath -buildmode=c-shared -ldflags="-s -w" -o libmpvxwg.so .
+    mpv --wireguard-config=/absolute/path/client.conf https://example.org/video.mp4
 
-Link the library and include the generated header. Supply base64 keys, a
-numeric UDP peer endpoint with port, one assigned IPv4 address without CIDR,
-and up to four comma-separated IPv4 DNS resolvers. The peer must already be configured for
-the assigned address and Internet forwarding.
+    mpv_set_option_string(player, "wireguard-config", path);
+    // Check both the option result and mpv_initialize(player) for errors.
 
-```c
-char *route = mpvx_wireguard_open(private_key, peer_public_key, endpoint,
-                                   client_ipv4, dns_ipv4);
-if (!route)
-    return -1;
-if (mpv_set_option_string(player, "curl-enabled", "yes") < 0 ||
-    mpv_set_option_string(player, "http-proxy", route) < 0) {
-    mpvx_wireguard_close(route);
-    return -1;
-}
-// Initialize and play with this handle. Share route with a preview if needed.
-// After destroying all handles using this route, close exactly once.
-mpvx_wireguard_close(route);
-```
+The profile needs one [Interface] with PrivateKey, IPv4 Address in CIDR
+notation and IPv4 DNS, then one [Peer] with PublicKey, numeric Endpoint
+and AllowedIPs including 0.0.0.0/0. MTU is 1280 and PersistentKeepalive
+is 25. Omit both or specify those exact values. Unsupported fields cause
+initialization to fail. Startup does not establish peer reachability.
 
-Open returns an authenticated loopback SOCKS5 URL. The handshake happens
-on traffic, so success here does not verify reachability. Keep the original
-pointer until close, keep the library loaded, and keep keys and the URL out
-of logs and shell arguments. Open one tunnel per peer and reuse it. Limit
-is 32 concurrent connections, IPv4 TCP inside the tunnel, MTU 1280, keepalive 25 seconds. Explicit
-lowercase socks5h URLs override NO_PROXY for curl. Use the same settings
-for independent preview handles. Non-curl protocols, external scripts and
-other apps can bypass this route. For device-wide enforcement use OS VPN
-controls. Verify TLS with a trusted CA bundle on mobile via tls-ca-file.
-See RELEASE.md in the source tree for test coverage.
+The player owns the tunnel until shutdown. Recreate the player to change
+profiles. On Linux the shared library stays mapped after dlclose because
+the Go runtime retains background threads. An empty path uses ordinary networking. The built-in wireguard-go
+stack uses an authenticated loopback SOCKS bridge for curl, including DNS
+and nested HTTP requests. It takes precedence over http-proxy and NO_PROXY.
+The original media URL and byte-range requests stay intact. Servers must
+support seeking and supply usable metadata. Live streams may lack a duration.
+
+Only IPv4 TCP via curl is covered, with up to 32 connections. External
+programs such as yt-dlp and other network stacks are outside this route.
+Use OS VPN controls for device-wide coverage. Configure a trusted CA file
+on mobile. Avoid concurrent players sharing the same peer key because
+WireGuard can move the peer endpoint between them.
 
 ## Platform builds
 
@@ -120,7 +109,7 @@ requirements, and validation status.
 - **Android:** Run `bash mpvx/mobile.sh <target>` on Linux with the Android
   NDK and matching rustup target. The targets are `aarch64-linux-android`,
   `armv7-linux-androideabi`, `i686-linux-android`, and `x86_64-linux-android`.
-  The archive contains `sdk/jniLibs/<abi>/libmpv.so`, the optional
+  The archive contains `sdk/jniLibs/<abi>/libmpv.so`, the required
   `libmpvxwg.so`, and C headers.
 - **iOS:** Run the same script on macOS with Xcode for
   `aarch64-apple-ios`, `aarch64-apple-ios-sim`, or `x86_64-apple-ios`.

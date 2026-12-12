@@ -96,15 +96,26 @@ func TestTunnel(t *testing.T) {
 		var served atomic.Int32
 		httpd := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			served.Add(1)
-			http.ServeFile(w, r, os.Getenv("MPVX_FIXTURE"))
+			if dir := os.Getenv("MPVX_HLS_DIR"); dir != "" {
+				http.FileServer(http.Dir(dir)).ServeHTTP(w, r)
+			} else {
+				http.ServeFile(w, r, os.Getenv("MPVX_FIXTURE"))
+			}
 		})}
 		defer httpd.Close()
 		go httpd.Serve(web)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		path := t.TempDir() + "/client.conf"
+		profile := "[Interface]\nAddress = 10.55.0.1/32\nPrivateKey = " + a +
+			"\nDNS = 10.55.0.2\n[Peer]\nPublicKey = " + bp +
+			"\nEndpoint = 127.0.0.1:" + port + "\nAllowedIPs = 0.0.0.0/0\n"
+		if err := os.WriteFile(path, []byte(profile), 0600); err != nil {
+			t.Fatal(err)
+		}
 		probe := func(url, route string) string {
 			cmd := exec.CommandContext(ctx, player, "--no-config", "--vo=null", "--ao=null", "--frames=15", "--curl-enabled=yes",
-				"--start=50%", "--term-status-msg=CHECK ${duration} ${seekable} ${time-pos}", "--http-proxy="+route, url)
+				"--start=50%", "--term-status-msg=CHECK ${duration} ${seekable} ${time-pos}", "--wireguard-config="+route, url)
 			cmd.Env = append(os.Environ(), "NO_PROXY=*", "no_proxy=*")
 			log, err := cmd.CombinedOutput()
 			rows := regexp.MustCompile(`CHECK ([0-9:]+) yes ([0-9:]+)`).FindAllStringSubmatch(string(log), -1)
@@ -124,9 +135,13 @@ func TestTunnel(t *testing.T) {
 		}
 		direct := httptest.NewServer(httpd.Handler)
 		defer direct.Close()
-		before := probe(direct.URL+"/video.mp4", "")
+		media := "/video.mp4"
+		if os.Getenv("MPVX_HLS_DIR") != "" {
+			media = "/index.m3u8"
+		}
+		before := probe(direct.URL+media, "")
 		served.Store(0)
-		after := probe("http://10.55.0.2:8080/video.mp4", "socks5h://mpvx:"+client.token+"@"+client.listener.Addr().String())
+		after := probe("http://10.55.0.2:8080"+media, path)
 		if before != after || served.Load() == 0 {
 			t.Fatal("metadata mismatch", before, after)
 		}

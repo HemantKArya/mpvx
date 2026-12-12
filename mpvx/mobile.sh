@@ -29,10 +29,10 @@ case $target in
         # 32-bit FFmpeg x86 assembly has absolute relocations in shared Android builds.
         if [[ $cpu = x86 ]]; then extra+=(--disable-asm); fi
         case $target in
-            aarch64*) abi=arm64-v8a; goarch=arm64 ;;
-            armv7*) abi=armeabi-v7a; goarch=arm ;;
-            i686*) abi=x86; goarch=386 ;;
-            x86_64*) abi=x86_64; goarch=amd64 ;;
+            aarch64*) abi=arm64-v8a ;;
+            armv7*) abi=armeabi-v7a ;;
+            i686*) abi=x86 ;;
+            x86_64*) abi=x86_64 ;;
         esac
         ;;
     *apple-ios*)
@@ -186,8 +186,8 @@ if [[ $system = android ]]; then
     dest=$work/sdk/jniLibs/$abi
     mkdir -p "$dest"
     llvm-strip --strip-unneeded -o "$dest/libmpv.so" "$out/libmpv.so"
-    (cd mpvx/tunnel && GOOS=android GOARCH=$goarch CGO_ENABLED=1 go build -trimpath -buildmode=c-shared -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384" -o "$dest/libmpvxwg.so" .)
-    mv "$dest/libmpvxwg.h" "$work/sdk/include/"
+    cp "$out/libmpvxwg.so" "$dest/"
+    llvm-readelf -d "$dest/libmpv.so" | grep -F 'Shared library: [libmpvxwg.so]'
     llvm-readelf -l "$dest"/*.so | awk '$1=="LOAD" && $NF!="0x4000" && $NF!="0x10000" {exit 1}'
 else
     meson setup "$out" "${cross[@]}" "${args[@]}" --default-library=static \
@@ -195,7 +195,6 @@ else
         -Daudiounit=enabled -Davfoundation=enabled -Dlua=luajit
     cp "$work/luajit/COPYRIGHT" "$work/sdk/LICENSE.LuaJIT"
     ninja -C "$out" -j4
-    libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$p"/lib/*.a
-    (cd mpvx/tunnel && GOOS=ios GOARCH=${iosarch/x86_64/amd64} CGO_ENABLED=1 go build -trimpath -buildmode=c-archive -o "$work/sdk/libmpvxwg.a" .)
+    libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$out/libmpvxwg.a" "$p"/lib/*.a
 fi
 tar czf "dist/mpvx-$target.tar.gz" -C "$work" sdk

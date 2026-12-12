@@ -40,7 +40,7 @@ Prexa or another app.
 | Windows x64 and ARM64 | `mpvx-<win64 or winarm64>-<gpl or lgpl>-cli` or `-sdk` | Executables or libmpv DLL, import library and headers |
 | Android API 26+ | `mpvx-<Android target triple>` | JNI libraries for arm64-v8a, armeabi-v7a, x86 or x86_64 |
 | iOS 15+ | `mpvx-ios-frameworks` | libmpvx and optional WireGuard XCFrameworks for arm64 devices and arm64 or x86_64 simulators |
-| macOS | `mpvx-macos-15`, `mpvx-macos-15-intel` | CLI, app bundle and SDK for Apple Silicon or Intel |
+| macOS | `mpvx-macos-15` | Apple Silicon CLI, app bundle and SDK |
 
 `mpvx-wireguard-x64` is an optional download containing the Linux x64 and
 Windows x64 companion libraries and their C headers. Android, iOS and macOS

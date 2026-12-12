@@ -132,9 +132,8 @@ requirements, and validation status.
   `mpvx/windows.sh` is a smaller local x64 smoke build that expects a
   matching FFmpeg source checkout at `/tmp/ff`. It outputs `mpv.exe`,
   `mpv.com`, and `libmpv-2.dll` under `/tmp/win`.
-- **macOS:** CI packages an app, CLI and SDK on separate native Apple
-  Silicon and Intel runners. See the release guide for Intel dependency
-  pinning and caching.
+- **macOS:** CI packages the Apple Silicon app, CLI, and SDK. The iOS
+  simulator targets are part of the separate iOS build.
 
 ## Playback
 

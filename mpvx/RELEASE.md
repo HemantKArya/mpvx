@@ -13,9 +13,9 @@ a GitHub Release is a separate step. Verify downloaded files with
 | Windows x64 and ARM64 | GPL and LGPL CLI and SDK | All four builds passed CI. Local playback smoke testing covered x64 GPL under Wine. |
 | Android API 26+ | JNI libraries for all four ABIs | CI cross builds and ELF alignment checks. Physical device playback remains to be verified. |
 | iOS 15+ | Device and simulator SDKs, XCFrameworks | All three targets and XCFramework assembly passed CI. Physical device playback remains to be verified. |
-| macOS | Apple Silicon and Intel CLI, app and SDK | Apple Silicon passed CI. Intel dependency installation still needs a passing run. |
+| macOS | Apple Silicon CLI, app and SDK | Apple Silicon passed CI. |
 
-[CI run with successful Linux, Windows, Android, iOS and Apple Silicon builds](https://github.com/HemantKArya/mpvx/actions/runs/48999861718) ? [Intel dependency installation failure](https://github.com/HemantKArya/mpvx/actions/runs/49006071610/job/150733847840)
+[CI run with successful Linux, Windows, Android, iOS and Apple Silicon builds](https://github.com/HemantKArya/mpvx/actions/runs/48999861718) ?
 
 The Windows CI build includes Lua. The smaller local x64 smoke build uses
 `mpvx/windows.sh` without Lua. Desktop SDKs may require system
@@ -23,16 +23,12 @@ dependencies. Check the dependency notices and corresponding source for
 the flavor you distribute, and verify signing and playback on the target
 device before shipping.
 
-## macOS dependency setup
+## macOS desktop build
 
-The workflow installs Meson in a Python virtual environment on both
-architectures. Intel uses the Homebrew Core snapshot selected by upstream
-mpv for Intel Sequoia. That snapshot includes Intel bottles for build tools
-such as CMake and OpenSSL. The first successful run builds FFmpeg and
-libplacebo from source. Later runs can restore their installed libraries
-for the same Homebrew snapshot, macOS version, and Xcode version. Dependency
-installation has a 45-minute timeout. Check the **Install Intel
-dependencies** step if the job stops before mpvx compilation.
+The workflow builds the macOS desktop app, CLI, and SDK on Apple Silicon.
+It installs Meson in a Python virtual environment and uses Homebrew for
+the desktop libraries. The x86_64 iOS simulator slice is built separately
+and remains part of the iOS XCFramework.
 
 ## WireGuard artifacts
 

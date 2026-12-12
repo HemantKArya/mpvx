@@ -145,7 +145,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        include:
+          - os: macos-15
+          - os: macos-15-intel
+            # Upstream mpv's Intel Sequoia snapshot retains Intel bottles.
+            homebrew: 956fbd2598f7b0bc3c7ef72edaa622e19415f6c9
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -153,9 +157,82 @@ jobs:
         with:
           go-version-file: mpvx/tunnel/go.mod
           cache-dependency-path: mpvx/tunnel/go.sum
-      - run: |
-          brew install meson ninja pkgconf libass libplacebo ffmpeg-full curl luajit
-          export PKG_CONFIG_PATH="$(brew --prefix ffmpeg-full)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig"
+      - name: Set up Meson
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mpvx-meson"
+          "$RUNNER_TEMP/mpvx-meson/bin/python" -m pip install meson==1.12.1
+          echo "$RUNNER_TEMP/mpvx-meson/bin" >> "$GITHUB_PATH"
+
+      - name: Pin Intel Homebrew formulae
+        if: matrix.homebrew != ''
+        id: intel-brew
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_CORE_REVISION: ${{ matrix.homebrew }}
+        run: |
+          core=$(brew --repo homebrew/core)
+          if [[ ! -d "$core/.git" ]]; then
+            git init "$core"
+            git -C "$core" remote add origin https://github.com/Homebrew/homebrew-core.git
+          fi
+          git -C "$core" fetch --depth=1 origin "$HOMEBREW_CORE_REVISION"
+          git -C "$core" checkout --detach FETCH_HEAD
+          {
+            echo "cellar=$(brew --cellar)"
+            echo "system=$(sw_vers -productVersion)"
+            echo "xcode=$(xcodebuild -version | awk '{printf "%s%s", sep, $NF; sep="-"}')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore Intel FFmpeg and libplacebo
+        if: matrix.homebrew != ''
+        id: intel-libraries
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ steps.intel-brew.outputs.cellar }}/ffmpeg-full
+            ${{ steps.intel-brew.outputs.cellar }}/libplacebo
+          key: mpvx-intel-deps-v1-${{ matrix.homebrew }}-${{ steps.intel-brew.outputs.system }}-${{ steps.intel-brew.outputs.xcode }}
+
+      - name: Install Intel dependencies
+        if: matrix.homebrew != ''
+        timeout-minutes: 45
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_FROM_API: "1"
+          LIBRARIES_CACHE_HIT: ${{ steps.intel-libraries.outputs.cache-hit }}
+        run: |
+          if brew list ffmpeg >/dev/null 2>&1; then
+            brew unlink ffmpeg
+          fi
+          brew install ninja pkgconf libass curl luajit
+          brew deps libplacebo | xargs brew install
+          brew deps ffmpeg-full | grep -vx libplacebo | xargs brew install
+          # The pinned dependency catalog predates the FFmpeg/libplacebo versions mpvx needs.
+          if [[ "$LIBRARIES_CACHE_HIT" != true ]]; then
+            brew install --HEAD libplacebo
+            brew install --HEAD ffmpeg-full
+          fi
+          brew link libplacebo
+          brew link --force ffmpeg-full
+          PKG_CONFIG_PATH="$(brew --prefix ffmpeg-full)/lib/pkgconfig:$(brew --prefix libplacebo)/lib/pkgconfig" \
+            pkg-config --exists 'libavformat >= 62.12.102' 'libplacebo >= 7.387.0'
+
+      - name: Save Intel FFmpeg and libplacebo
+        if: matrix.homebrew != '' && steps.intel-libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ steps.intel-brew.outputs.cellar }}/ffmpeg-full
+            ${{ steps.intel-brew.outputs.cellar }}/libplacebo
+          key: ${{ steps.intel-libraries.outputs.cache-primary-key }}
+
+      - name: Install Apple Silicon dependencies
+        if: matrix.homebrew == ''
+        run: brew install ninja pkgconf libass libplacebo ffmpeg-full curl luajit
+
+      - name: Build and package mpvx
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix ffmpeg-full)/lib/pkgconfig:$(brew --prefix libplacebo)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig"
           pkg-config --atleast-version=62.12.102 libavformat
           meson setup build --buildtype=release -Dlibmpv=true -Dmpvx=true -Dlibcurl=enabled -Dcocoa=enabled
           meson compile -C build

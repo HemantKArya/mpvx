@@ -863,11 +863,8 @@ if features['audiounit']
     sources += files('audio/out/ao_audiounit.m')
 endif
 
-# These drivers use the macOS Audio Hardware Abstraction Layer.
-avfoundation_opt = get_option('avfoundation').require(not mpvx_ios,
-    error_message: 'The AVFoundation audio driver requires macOS audio device APIs.')
-avfoundation = dependency('appleframeworks', modules: ['CoreMedia', 'AVFoundation'],
-                          required: avfoundation_opt)
+avfoundation = dependency('appleframeworks', modules: ['CoreMedia', 'AVFoundation', 'AudioToolbox'],
+                          required: get_option('avfoundation'))
 features += {'avfoundation': avfoundation.found()}
 if features['avfoundation']
     dependencies += avfoundation
@@ -882,8 +879,7 @@ features += {'coreaudio': coreaudio.found()}
 if features['coreaudio']
     dependencies += coreaudio
     sources += files('audio/out/ao_coreaudio.c',
-                     'audio/out/ao_coreaudio_exclusive.c',
-                     'audio/out/ao_coreaudio_properties.c')
+                     'audio/out/ao_coreaudio_exclusive.c')
 endif
 
 if features['audiounit'] or features['coreaudio'] or features['avfoundation']
@@ -891,7 +887,7 @@ if features['audiounit'] or features['coreaudio'] or features['avfoundation']
                      'audio/out/ao_coreaudio_utils.c')
 endif
 
-if features['avfoundation']
+if not mpvx_ios and (features['coreaudio'] or features['avfoundation'])
     sources += files('audio/out/ao_coreaudio_properties.c')
 endif
 
@@ -1483,11 +1479,15 @@ if features['gl-dxinterop-d3d9']
     sources += files('video/out/opengl/hwdec_dxva2gldx.c')
 endif
 
-# this is an arbitrary GLES 3.x symbol
+ios_gl_opt = get_option('ios-gl').require(darwin)
+ios_gl_frameworks = dependency('appleframeworks', modules: ['CoreVideo', 'OpenGLES'],
+                               required: ios_gl_opt)
+# This is an arbitrary GLES 3.x symbol.
 ios_gl = cc.has_header_symbol('OpenGLES/ES3/glext.h', 'GL_RGB32F', required:
-    get_option('ios-gl').require(darwin))
+    ios_gl_opt.require(ios_gl_frameworks.found()))
 features += {'ios-gl': ios_gl}
 if features['ios-gl']
+    dependencies += ios_gl_frameworks
     sources += files('video/out/hwdec/hwdec_ios_gl.m')
 endif
 
@@ -1561,8 +1561,8 @@ if features['vdpau'] and features['vdpau-gl-x11']
 endif
 
 videotoolbox_gl = get_option('videotoolbox-gl').require(
-    features['gl-cocoa'] or features['ios-gl'],
-    error_message: 'gl-cocoa nor ios-gl could be found!',
+    features['gl-cocoa'] and not features['ios-gl'],
+    error_message: 'The macOS VideoToolbox OpenGL backend requires gl-cocoa.',
 )
 features += {'videotoolbox-gl': videotoolbox_gl.allowed()}
 corevideo = dependency('appleframeworks', modules: ['CoreVideo'], required:

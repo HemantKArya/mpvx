@@ -156,15 +156,32 @@ Description: System zlib from the target SDK
 Version: $("$CC" -dM -E -include zlib.h - </dev/null | awk '$2=="ZLIB_VERSION" {gsub(/"/,"",$3);print $3}')
 Libs: -lz
 ZLIB
+if [[ $system = darwin ]]; then
+    fetch luajit https://codeload.github.com/LuaJIT/LuaJIT/tar.gz/b82d612fe6d4d9901e63cb9fb9d7ddd201b03180
+    make -C luajit/src -j4 BUILDMODE=static TARGET_SYS=iOS \
+        HOST_CC="$work/host-clang" STATIC_CC="$CC" TARGET_AR="$AR rc" \
+        TARGET_CFLAGS=-fPIC XCFLAGS=-DLUAJIT_DISABLE_JIT libluajit.a
+    mkdir -p "$p/include/luajit"
+    cp luajit/src/{lua.h,lauxlib.h,lualib.h,luaconf.h,luajit.h} "$p/include/luajit/"
+    cp luajit/src/libluajit.a "$p/lib/"
+    cat >"$p/lib/pkgconfig/luajit.pc" <<LUAJIT
+Name: LuaJIT
+Description: LuaJIT interpreter for iOS
+Version: 2.1.$(cat luajit/.relver)
+Libs: -L$p/lib -lluajit
+Cflags: -I$p/include/luajit
+LUAJIT
+fi
+
 cd "$root"
-args=(-Dmpvx=true -Dmpvx-target="$target" -Dlibcurl=enabled -Dlibmpv=true -Dcplayer=false -Dlua=disabled)
+args=(-Dmpvx=true -Dmpvx-target="$target" -Dlibcurl=enabled -Dlibmpv=true -Dcplayer=false)
 out=$work/mpv-build
 mkdir -p dist "$work/sdk/include/mpv"
 cp include/mpv/*.h mpvx/preview.h "$work/sdk/include/mpv/"
 cp LICENSE* Copyright mpvx/README.md mpvx/RELEASE.md "$work/sdk/"
 cp -r mpvx/results "$work/sdk/"
 if [[ $system = android ]]; then
-    meson setup "$out" "${cross[@]}" "${args[@]}" -Dc_link_args="-Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL -lc++_static -lc++abi -lunwind -lz -llog"
+    meson setup "$out" "${cross[@]}" "${args[@]}" -Dlua=disabled -Dc_link_args="-Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL -lc++_static -lc++abi -lunwind -lz -llog"
     ninja -C "$out" -j4
     dest=$work/sdk/jniLibs/$abi
     mkdir -p "$dest"
@@ -174,7 +191,9 @@ if [[ $system = android ]]; then
     llvm-readelf -l "$dest"/*.so | awk '$1=="LOAD" && $NF!="0x4000" && $NF!="0x10000" {exit 1}'
 else
     meson setup "$out" "${cross[@]}" "${args[@]}" --default-library=static \
-        -Dswift-build=disabled -Dcocoa=disabled -Dios-gl=enabled -Daudiounit=enabled
+        -Dswift-build=disabled -Dcocoa=disabled -Dios-gl=enabled \
+        -Daudiounit=enabled -Davfoundation=enabled -Dlua=luajit
+    cp "$work/luajit/COPYRIGHT" "$work/sdk/LICENSE.LuaJIT"
     ninja -C "$out" -j4
     libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$p"/lib/*.a
     (cd mpvx/tunnel && GOOS=ios GOARCH=${iosarch/x86_64/amd64} CGO_ENABLED=1 go build -trimpath -buildmode=c-archive -o "$work/sdk/libmpvxwg.a" .)

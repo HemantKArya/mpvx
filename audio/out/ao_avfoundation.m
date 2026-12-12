@@ -287,12 +287,14 @@ static int init(struct ao *ao)
         goto error;
     }
 
+#if TARGET_OS_OSX
     if (ao->device && ao->device[0]) {
         [p->renderer setAudioOutputDeviceUniqueID:(NSString*)cfstr_from_cstr(ao->device)];
     }
+#endif
 
     [p->synchronizer addRenderer:p->renderer];
-#if HAVE_MACOS_11_3_FEATURES
+#if TARGET_OS_IOS || HAVE_MACOS_11_3_FEATURES
     if (@available(tvOS 14.5, iOS 14.5, macOS 11.3, *)) {
         [p->synchronizer setDelaysRateChangeUntilHasSufficientMediaData:NO];
     }
@@ -341,7 +343,7 @@ static int init(struct ao *ao)
 
     p->observer = [[AVObserver alloc] initWithAO:ao];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-#if HAVE_MACOS_12_FEATURES
+#if TARGET_OS_IOS || HAVE_MACOS_12_FEATURES
     if (@available(tvOS 15.0, iOS 15.0, macOS 12.0, *)) {
         [center addObserver:p->observer selector:@selector(handleRestartNotification:) name:AVSampleBufferAudioRendererOutputConfigurationDidChangeNotification object:p->renderer];
     }
@@ -400,6 +402,8 @@ const struct ao_driver audio_out_avfoundation = {
     .reset          = stop,
     .start          = start,
     .set_pause      = set_pause,
+#if TARGET_OS_OSX
     .list_devs      = ca_get_device_list,
+#endif
     .priv_size      = sizeof(struct priv),
 };

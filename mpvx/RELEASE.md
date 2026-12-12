@@ -1,10 +1,20 @@
 # mpvx release candidate
 
-Use the [mpvx builds workflow](../.github/workflows/mpvx.yml) on the
-`prexa`, `master`, or `main` branch. A manual run or a tag matching
-`mpvx-*` assembles the `release-files` artifact after all required jobs
-pass. It includes platform archives, source, and `SHA256SUMS`. Publishing
-a GitHub Release is a separate step. Verify downloaded files with
+Open **Actions ? mpvx builds ? Run workflow** to publish a version.
+Select the branch or tag to build and enter the exact version in
+`release_tag`, such as `mpvx-v0.1.0`. On a branch, the workflow creates a
+missing tag at the commit it built. If the tag exists, it must point to that
+same commit. When you select a tag directly, leave the field blank or enter
+that same tag.
+
+Pushing a tag matching `mpvx-*` also publishes a release under that tag.
+Branch pushes, pull requests, and manual branch runs with an empty
+`release_tag` produce build artifacts for testing.
+
+After all required jobs pass, the workflow uploads the `release-files`
+artifact and publishes a GitHub Release with the platform archives, source,
+and `SHA256SUMS`. Use a new version for a new release. Published releases
+keep their existing assets. Verify downloaded files with
 `sha256sum -c SHA256SUMS` in the release directory.
 
 | Platform | CI outputs | Verification |

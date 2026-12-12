@@ -11,6 +11,8 @@ export PKG_CONFIG_LIBDIR=$p/lib/pkgconfig PKG_CONFIG_PATH=
 export CFLAGS="-O2 -fPIC" CXXFLAGS="-O2 -fPIC"
 cpu=${target%%-*}
 arch=$cpu
+apple_binaries=
+apple_properties=
 cross=(--buildtype=release --prefer-static)
 case $cpu in
     armv7) cpu=arm; arch=arm ;;
@@ -56,6 +58,8 @@ NATIVE
             chmod +x "$work/$bin"
         done
         export CC=$work/clang CXX=$work/clang++ AR=ar RANLIB=ranlib STRIP=strip NM=nm
+        apple_binaries="objc = '$CC'"
+        apple_properties="mpvx_ios = true"
         extra=(--enable-securetransport --enable-videotoolbox --disable-audiotoolbox
                --sysroot="$SDKROOT" --host-cc="$work/host-clang")
         ;;
@@ -68,6 +72,7 @@ cpp = '$CXX'
 ar = '$AR'
 strip = '$STRIP'
 pkg-config = 'pkg-config'
+$apple_binaries
 [host_machine]
 system = '$system'
 cpu_family = '$cpu'
@@ -75,15 +80,26 @@ cpu = '$cpu'
 endian = 'little'
 [properties]
 needs_exe_wrapper = true
+$apple_properties
 CROSS
 cross+=(--cross-file="$work/cross.ini")
 fetch() {
-    if [[ ! -d $1 ]]; then
-        [[ -f $1.tar ]] || curl --retry 3 -fLsS "$2" -o "$1.tar"
-        grep "  $1.tar$" "$root/mpvx/mobile.sha256" | shasum -a 256 -c -
-        mkdir "$1"
-        tar xf "$1.tar" --strip-components=1 -C "$1"
+    local name=$1 url=$2 archive=$1.tar checksum
+    [[ ! -d $name ]] || return 0
+    checksum=$(awk -v archive="$archive" '$2 == archive { print $1 }' "$root/mpvx/mobile.sha256")
+    if [[ -z $checksum ]]; then
+        echo "No pinned SHA-256 for $archive" >&2
+        return 1
     fi
+    if [[ ! -f $archive ]] || ! printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c -; then
+        echo "Downloading $name from $url"
+        curl --retry 4 --retry-all-errors --retry-max-time 180 --connect-timeout 15 --max-time 90 \
+            -fLsS "$url" -o "$archive.part"
+        printf '%s  %s\n' "$checksum" "$archive.part" | shasum -a 256 -c -
+        mv "$archive.part" "$archive"
+    fi
+    mkdir "$name"
+    tar xf "$archive" --strip-components=1 -C "$name"
 }
 build_dep() {
     local src=$1

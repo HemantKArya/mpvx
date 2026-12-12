@@ -1579,15 +1579,16 @@ endif
 
 
 # macOS features
+mpvx_ios = darwin and meson.get_external_property('mpvx_ios', false)
 macos_sdk_version_py = ''
-if darwin
+if darwin and not mpvx_ios
     macos_sdk_version_py = find_program(join_paths(source_root, 'TOOLS', 'macos-sdk-version.py'),
                                                    required: true)
 endif
 
 macos_sdk_path = ''
 macos_sdk_version = '0.0'
-if darwin and macos_sdk_version_py.found()
+if darwin and not mpvx_ios and macos_sdk_version_py.found()
     macos_sdk_info = run_command(macos_sdk_version_py, check: true).stdout().split(',')
     macos_sdk_path = macos_sdk_info[0]
     macos_sdk_version = macos_sdk_info[1]
@@ -1597,9 +1598,12 @@ if macos_sdk_path != ''
     message('Detected macOS sdk path: ' + macos_sdk_path)
 endif
 
+if mpvx_ios or macos_sdk_version != '0.0'
+    add_languages('objc', native: false)
+endif
+
 if macos_sdk_version != '0.0'
     message('Detected macOS SDK: ' + macos_sdk_version)
-    add_languages('objc', native: false)
     objc_link_flags = ['-isysroot', macos_sdk_path, '-L/usr/lib', '-L/usr/local/lib']
     add_project_link_arguments(objc_link_flags, language: ['c', 'objc'])
 endif

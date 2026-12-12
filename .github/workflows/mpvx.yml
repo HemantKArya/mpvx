@@ -61,6 +61,8 @@ jobs:
         variant: [gpl, lgpl]
     container:
       image: ghcr.io/ffmpeg-builds/ffmpeg-builds/${{ matrix.target }}-${{ matrix.variant }}:latest
+    env:
+      WINEPREFIX: /tmp/wine
     steps:
       - uses: actions/checkout@v5
       - run: ./ci/build-mingw64-full.sh

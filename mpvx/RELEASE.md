@@ -32,7 +32,8 @@ Use an isolated RUNNER_TEMP for each fresh build. Other triples are listed in
 mpvx/mobile.sha256 and pins libplacebo by commit. iOS needs Xcode. Link
 the iOS static libraries with the platform frameworks used by your app and
 the dependencies, including C++, zlib, CoreMedia, CoreVideo, VideoToolbox,
-AudioToolbox, Foundation, Security and OpenGLES. Supply a CA file to curl
+AudioToolbox, AVFoundation, Foundation, Security and OpenGLES. The iOS SDK
+uses AudioUnit for audio output. Supply a CA file to curl
 on iOS. Validate CA handling on Android. Android archives include the JNI
 libraries under sdk/jniLibs. Exclude libmpvxwg.so if no tunnel is needed.
 

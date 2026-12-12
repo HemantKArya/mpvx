@@ -329,6 +329,7 @@ if cc.get_id() == 'gcc'
 endif
 
 darwin = host_machine.system() == 'darwin'
+mpvx_ios = darwin and meson.get_external_property('mpvx_ios', false)
 win32 = host_machine.system() == 'cygwin' or host_machine.system() == 'windows'
 posix = not win32
 
@@ -851,7 +852,7 @@ endif
 
 audiounit_opt = get_option('audiounit').require(darwin)
 audiounit = {
-    'deps': dependency('appleframeworks', modules: ['Foundation', 'AudioToolbox'],
+    'deps': dependency('appleframeworks', modules: ['Foundation', 'AudioToolbox', 'AVFoundation'],
                        required: audiounit_opt),
     'symbol': cc.has_header_symbol('AudioToolbox/AudioToolbox.h', 'kAudioUnitSubType_RemoteIO',
                                    required: audiounit_opt),
@@ -862,16 +863,21 @@ if features['audiounit']
     sources += files('audio/out/ao_audiounit.m')
 endif
 
+# These drivers use the macOS Audio Hardware Abstraction Layer.
+avfoundation_opt = get_option('avfoundation').require(not mpvx_ios,
+    error_message: 'The AVFoundation audio driver requires macOS audio device APIs.')
 avfoundation = dependency('appleframeworks', modules: ['CoreMedia', 'AVFoundation'],
-                          required: get_option('avfoundation'))
+                          required: avfoundation_opt)
 features += {'avfoundation': avfoundation.found()}
 if features['avfoundation']
     dependencies += avfoundation
     sources += files('audio/out/ao_avfoundation.m')
 endif
 
+coreaudio_opt = get_option('coreaudio').require(not mpvx_ios,
+    error_message: 'The CoreAudio audio driver requires macOS audio device APIs.')
 coreaudio = dependency('appleframeworks', modules: ['CoreFoundation', 'CoreAudio',
-                       'AudioUnit', 'AudioToolbox'], required: get_option('coreaudio'))
+                       'AudioUnit', 'AudioToolbox'], required: coreaudio_opt)
 features += {'coreaudio': coreaudio.found()}
 if features['coreaudio']
     dependencies += coreaudio
@@ -1579,7 +1585,6 @@ endif
 
 
 # macOS features
-mpvx_ios = darwin and meson.get_external_property('mpvx_ios', false)
 macos_sdk_version_py = ''
 if darwin and not mpvx_ios
     macos_sdk_version_py = find_program(join_paths(source_root, 'TOOLS', 'macos-sdk-version.py'),

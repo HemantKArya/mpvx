@@ -173,7 +173,8 @@ if [[ $system = android ]]; then
     mv "$dest/libmpvxwg.h" "$work/sdk/include/"
     llvm-readelf -l "$dest"/*.so | awk '$1=="LOAD" && $NF!="0x4000" && $NF!="0x10000" {exit 1}'
 else
-    meson setup "$out" "${cross[@]}" "${args[@]}" --default-library=static -Dswift-build=disabled -Dcocoa=disabled -Dios-gl=enabled
+    meson setup "$out" "${cross[@]}" "${args[@]}" --default-library=static \
+        -Dswift-build=disabled -Dcocoa=disabled -Dios-gl=enabled -Daudiounit=enabled
     ninja -C "$out" -j4
     libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$p"/lib/*.a
     (cd mpvx/tunnel && GOOS=ios GOARCH=${iosarch/x86_64/amd64} CGO_ENABLED=1 go build -trimpath -buildmode=c-archive -o "$work/sdk/libmpvxwg.a" .)

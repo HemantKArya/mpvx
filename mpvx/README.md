@@ -1,12 +1,11 @@
 # mpvx for Prexa
 
-[Startup measurements and limitations](results/README.md)
+[Project overview](../README.md) ? [Platform packages and release checks](RELEASE.md) ? [Playback measurements](results/README.md)
 
-Experimental branch based on mpv 55de5f1627. No external daemon or IPC.
-The CLI and libmpv share the curl multi worker and the same demuxer. The
-Rust module compiles to a position-independent object without a Rust runtime
-or heap. It schedules retries and selects rebuffer thresholds. FFmpeg still
-parses HLS and DASH and decodes media. Optional adaptive HLS uses mpv program editions.
+mpvx is based on upstream mpv commit `55de5f1627`. The CLI and libmpv
+use the same curl worker and demuxers. The Rust module schedules retries
+and sets rebuffer thresholds in process. FFmpeg parses HLS and DASH and
+decodes media.
 
 ## Build and check
 
@@ -112,22 +111,30 @@ other apps can bypass this route. For device-wide enforcement use OS VPN
 controls. Verify TLS with a trusted CA bundle on mobile via tls-ca-file.
 See RELEASE.md in the source tree for test coverage.
 
-## Cross builds
+## Platform builds
 
-* Android ARM64 uses mpvx/android.sh on Linux. Set ANDROID_NDK_HOME to NDK
-  r27c and PREFIX to an isolated static Android API 26 dependency prefix with
-  FFmpeg 8.1 (including libxml2 for DASH), dav1d, libass and dependencies,
-  libplacebo with OpenGL, libcurl with a TLS backend, and pkg-config metadata.
-  Install the aarch64-linux-android Rust target. The script exports jniLibs,
-  verifies render symbols and checks 16 KiB ELF load alignment. Validate the
-  CA store, GPU, audio and hardware decode on each supported Android version.
-* Windows x64 uses mpvx/windows.sh inside the FFmpeg-Builds win64-gpl
-  container. Mount this repo read-only at /mpvx, copy clean FFmpeg source
-  at commit 22b33bc19642b4bb46470fb06dd78706c07d8eb9 to /tmp/ff and run the
-  script. The script expects the image's cross toolchain and static libraries.
-  The output in /tmp/win includes mpv.exe, mpv.com and libmpv-2.dll.
-* These are development packages. Run platform and distribution checks
-  before replacing any app binary. iOS requires a separate Apple SDK build.
+Use the [mpvx builds workflow](../.github/workflows/mpvx.yml) for the full
+platform matrix. The [release guide](RELEASE.md) lists artifact names,
+requirements, and validation status.
+
+- **Android:** Run `bash mpvx/mobile.sh <target>` on Linux with the Android
+  NDK and matching rustup target. The targets are `aarch64-linux-android`,
+  `armv7-linux-androideabi`, `i686-linux-android`, and `x86_64-linux-android`.
+  The archive contains `sdk/jniLibs/<abi>/libmpv.so`, the optional
+  `libmpvxwg.so`, and C headers.
+- **iOS:** Run the same script on macOS with Xcode for
+  `aarch64-apple-ios`, `aarch64-apple-ios-sim`, or `x86_64-apple-ios`.
+  The workflow combines the simulator slices and packages the device and
+  simulator libraries in XCFrameworks. The SDK enables AudioUnit,
+  AVFoundation, and Lua scripting in interpreter mode.
+- **Windows:** The workflow uses `ci/build-mingw64-full.sh` in an FFmpeg-Builds
+  container for x64 and ARM64, with separate GPL and LGPL outputs.
+  `mpvx/windows.sh` is a smaller local x64 smoke build that expects a
+  matching FFmpeg source checkout at `/tmp/ff`. It outputs `mpv.exe`,
+  `mpv.com`, and `libmpv-2.dll` under `/tmp/win`.
+- **macOS:** CI packages an app, CLI and SDK on separate native Apple
+  Silicon and Intel runners. See the release guide for Intel dependency
+  pinning and caching.
 
 ## Playback
 

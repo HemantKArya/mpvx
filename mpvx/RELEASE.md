@@ -1,26 +1,46 @@
 # mpvx release candidate
 
-Use the mpvx builds workflow on the prexa, master or main branch. A manual
-run or a tag matching mpvx-* also gathers successful jobs into release-files
-with source and SHA256SUMS. It does not publish a GitHub release. Verify the
-downloaded files with `sha256sum -c SHA256SUMS` in the release directory.
+Use the [mpvx builds workflow](../.github/workflows/mpvx.yml) on the
+`prexa`, `master`, or `main` branch. A manual run or a tag matching
+`mpvx-*` assembles the `release-files` artifact after all required jobs
+pass. It includes platform archives, source, and `SHA256SUMS`. Publishing
+a GitHub Release is a separate step. Verify downloaded files with
+`sha256sum -c SHA256SUMS` in the release directory.
 
-| Platform | Outputs requested from CI | Local validation |
-|---|---|---|
-| Linux x64 | CLI, SDK, optional WireGuard library | Playback, preview, network and tunnel tests |
-| Windows x64 and ARM64 | GPL and LGPL CLI and SDK | x64 GPL smoke test under Wine only |
-| Android API 26+ | arm64-v8a, armeabi-v7a, x86 and x86_64 JNI libraries | Cross builds and ELF inspection only |
-| iOS 15+ | arm64 device, arm64 and x64 simulator, XCFrameworks | Requires Apple runner validation |
-| macOS | ARM and Intel CLI, app and SDK | Requires Apple runner validation |
+| Platform | CI outputs | Verification |
+| --- | --- | --- |
+| Linux x64 | CLI and SDK | Playback, preview, network and tunnel tests |
+| Windows x64 and ARM64 | GPL and LGPL CLI and SDK | All four builds passed CI. Local playback smoke testing covered x64 GPL under Wine. |
+| Android API 26+ | JNI libraries for all four ABIs | CI cross builds and ELF alignment checks. Physical device playback remains to be verified. |
+| iOS 15+ | Device and simulator SDKs, XCFrameworks | All three targets and XCFramework assembly passed CI. Physical device playback remains to be verified. |
+| macOS | Apple Silicon and Intel CLI, app and SDK | Apple Silicon passed CI. Intel dependency installation still needs a passing run. |
 
-The WireGuard companion is optional. CI builds it for mobile, macOS, Linux
-x64 and Windows x64. Keep the generated C header with its matching binary.
-The desktop SDK archives can require platform libraries installed separately.
-The local Windows smoke build uses mpvx/windows.sh without Lua. CI uses the
-upstream full build with Lua. Check the dependency licenses for each flavor,
-include required notices and corresponding source, and verify application
-signing and device playback before public distribution. The local test
-packages are unsigned. The workflow has been linted, not run on hosted CI.
+[CI run with successful Linux, Windows, Android, iOS and Apple Silicon builds](https://github.com/HemantKArya/mpvx/actions/runs/48999861718) ? [Intel dependency installation failure](https://github.com/HemantKArya/mpvx/actions/runs/49006071610/job/150733847840)
+
+The Windows CI build includes Lua. The smaller local x64 smoke build uses
+`mpvx/windows.sh` without Lua. Desktop SDKs may require system
+dependencies. Check the dependency notices and corresponding source for
+the flavor you distribute, and verify signing and playback on the target
+device before shipping.
+
+## macOS dependency setup
+
+The workflow installs Meson in a Python virtual environment on both
+architectures. Intel uses the Homebrew Core snapshot selected by upstream
+mpv for Intel Sequoia. That snapshot includes Intel bottles for build tools
+such as CMake and OpenSSL. The first successful run builds FFmpeg and
+libplacebo from source. Later runs can restore their installed libraries
+for the same Homebrew snapshot, macOS version, and Xcode version. Dependency
+installation has a 45-minute timeout. Check the **Install Intel
+dependencies** step if the job stops before mpvx compilation.
+
+## WireGuard artifacts
+
+The companion is optional. Linux x64 and Windows x64 use the binaries and
+headers in `mpvx-wireguard-x64`. macOS and Android include the library in
+their platform SDK. iOS distributes it as a separate XCFramework inside
+`mpvx-ios-frameworks`. Match the library and header to the target platform
+and architecture.
 
 ## Mobile
 

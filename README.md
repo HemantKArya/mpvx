@@ -1,11 +1,63 @@
 # mpvx for Prexa
 
-A libmpv fork with Rust retry and buffering policies, opt-in HLS and DASH
-adaptation, and optional embedded WireGuard for HTTP playback.
+mpvx is a fork of mpv and libmpv for Prexa and other apps that embed a media
+player. It extends mpv's HTTP playback, buffering, and seek preview APIs.
+FFmpeg still handles demuxing and decoding. A small Rust module handles retry
+and rebuffer decisions inside the player.
 
-[Build and integrate](mpvx/README.md) ? [Startup comparisons](mpvx/results/README.md) ? [Release checks](mpvx/RELEASE.md)
+[Integration and builds](mpvx/README.md) ? [Release and CI checks](mpvx/RELEASE.md) ? [Playback measurements](mpvx/results/README.md) ? [GitHub Actions](https://github.com/HemantKArya/mpvx/actions/workflows/mpvx.yml)
 
-Enable with `-Dmpvx=true -Dlibcurl=enabled`. The upstream README follows.
+## What mpvx adds
+
+- **Network recovery.** Retry interrupted seekable HTTP downloads and resume
+  at the first missing byte. Direct, endless MPEG-TS streams can opt in to
+  reconnecting after EOF or a transient error. HLS and DASH segments use
+  separate retry rules.
+- **Buffering and seeking.** An opt-in rebuffer policy raises the resume
+  threshold after repeated stalls. Apps can read individual seekable ranges
+  from `demuxer-cache-state` and use those ranges to draw the seek bar.
+- **Adaptive playback.** The `stream-fast` profile reduces startup probing
+  for supported network inputs. HLS and DASH bitrate switching is experimental
+  and opt-in for compatible seekable VOD. Live adaptation and DRM are outside
+  that feature's supported scope.
+- **Scrub previews.** The header-only `mpvx/preview.h` helper uses a separate
+  libmpv handle to retrieve approximate thumbnails as you scrub. It retains
+  the last image in memory.
+- **Proxy and WireGuard.** Configure an HTTP or SOCKS proxy on the player.
+  Prexa can also load the optional WireGuard companion and route the player's
+  curl traffic through a local SOCKS proxy. Its tunnel supports IPv4 TCP and
+  applies to the configured player handles.
+
+## Pick an artifact
+
+Download the artifact for your platform from the **mpvx builds** workflow.
+Use the CLI for standalone playback and the SDK when embedding libmpv in
+Prexa or another app.
+
+| Platform | Artifact | Contents |
+| --- | --- | --- |
+| Linux x64 | `mpvx-linux-cli`, `mpvx-linux-sdk` | Executable or libmpv SDK and bundled libraries |
+| Windows x64 and ARM64 | `mpvx-<win64 or winarm64>-<gpl or lgpl>-cli` or `-sdk` | Executables or libmpv DLL, import library and headers |
+| Android API 26+ | `mpvx-<Android target triple>` | JNI libraries for arm64-v8a, armeabi-v7a, x86 or x86_64 |
+| iOS 15+ | `mpvx-ios-frameworks` | libmpvx and optional WireGuard XCFrameworks for arm64 devices and arm64 or x86_64 simulators |
+| macOS | `mpvx-macos-15`, `mpvx-macos-15-intel` | CLI, app bundle and SDK for Apple Silicon or Intel |
+
+`mpvx-wireguard-x64` is an optional download containing the Linux x64 and
+Windows x64 companion libraries and their C headers. Android, iOS and macOS
+carry the matching companion in their platform SDK or framework package.
+
+## Build or embed
+
+Build with Meson using `-Dmpvx=true -Dlibcurl=enabled`. Cross builds also
+need the matching Rust target and C toolchain. The [integration guide](mpvx/README.md)
+covers dependency setup, player options, preview handles and WireGuard.
+
+For a CLI playback check, run `mpv --no-config "<media URL>"` using the
+binary from the mpvx artifact. For Prexa, link the platform SDK and continue
+using the public libmpv API. See the [release guide](mpvx/RELEASE.md) for
+platform build notes, CI results, and verification steps before shipping.
+
+The upstream mpv README follows.
 
 ![mpv logo](https://raw.githubusercontent.com/mpv-player/mpv.io/master/source/images/mpv-logo-128.png)
 

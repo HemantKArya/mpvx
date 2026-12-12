@@ -47,7 +47,7 @@ Other supported platforms link the tunnel into the player or SDK.
 ## Build or embed
 
 Build with Meson using `-Dmpvx=true -Dlibcurl=enabled`. Cross builds also
-need the matching Rust target and C toolchain. The [integration guide](mpvx/README.md)
+need the matching Rust target and C toolchain. The [app embedding guide](mpvx/README.md#embed-mpvx-in-an-app)
 covers dependency setup, player options, preview handles and WireGuard.
 
 For a CLI playback check, run `mpv --no-config "<media URL>"` using the

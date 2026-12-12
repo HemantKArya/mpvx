@@ -72,13 +72,74 @@ These switches can briefly interrupt playback. Both options default to off.
 
 ## Embedded WireGuard
 
-Every mpvx build requires Go 1.26 and cgo. Set a private profile path before
-initializing the player. Keep the file in app-private storage.
+### Embed mpvx in an app
 
-    mpv --wireguard-config=/absolute/path/client.conf https://example.org/video.mp4
+Use the platform SDK from the [artifact list](../README.md#pick-an-artifact).
+Link against its libmpv and include `<mpv/client.h>`. Flutter, Rust, Python
+and other languages can use their existing libmpv bindings or call the same
+C API through FFI. Make sure the bindings load the mpvx library from your
+app bundle so the `wireguard-config` option is available.
 
-    mpv_set_option_string(player, "wireguard-config", path);
-    // Check both the option result and mpv_initialize(player) for errors.
+| Platform | What to ship |
+| --- | --- |
+| Linux | SDK `libmpv.so.2` and its dependencies. Configure your loader path or RPATH to find the bundled libraries. |
+| Windows | SDK `libmpv-2.dll` for the app architecture. Use the SDK import library when linking at build time, or load the DLL through FFI. |
+| macOS | Apple Silicon SDK dylib and its dependencies. Make the dylib available to the app at runtime. |
+| Android | Put both `libmpv.so` and `libmpvxwg.so` in `src/main/jniLibs/<abi>/` for each ABI you ship. Declare the `android.permission.INTERNET` permission. Loading libmpv also loads its WireGuard dependency. |
+| iOS | Link `libmpvx.xcframework` into the app target and include the system frameworks listed in the [release guide](RELEASE.md#mobile). For FFI, resolve the statically linked libmpv symbols from the app process. |
+
+Apps that draw the video themselves should use the libmpv render API
+described in [render.h](../include/mpv/render.h) and configure rendering
+before loading media. The example below uses the normal player output and
+shows how to connect and load a direct media URL.
+
+```c
+#include <mpv/client.h>
+
+// On success the caller owns *out and must call mpv_terminate_destroy().
+int open_media(const char *url, const char *profile_path, mpv_handle **out)
+{
+    *out = NULL;
+    mpv_handle *player = mpv_create();
+    if (!player)
+        return MPV_ERROR_NOMEM;
+
+    int rc = mpv_set_option_string(player, "config", "no");
+    if (rc >= 0 && profile_path && profile_path[0])
+        rc = mpv_set_option_string(player, "wireguard-config", profile_path);
+    if (rc >= 0)
+        rc = mpv_initialize(player);
+    if (rc >= 0) {
+        const char *args[] = {"loadfile", url, NULL};
+        rc = mpv_command(player, args);
+    }
+    if (rc < 0) {
+        mpv_terminate_destroy(player);
+        return rc;
+    }
+
+    *out = player;
+    return 0;
+}
+```
+
+Pass the absolute path to an app-private WireGuard profile and keep its
+private key out of logs. Pass `NULL` to use ordinary networking. Call this
+off the UI thread. A successful return means libmpv accepted the load
+command. Wait for `MPV_EVENT_FILE_LOADED` to report the file as loaded and
+check `MPV_EVENT_END_FILE` for playback errors. Use `mpv_error_string` for
+libmpv error codes. Observe `duration` and `time-pos` as `MPV_FORMAT_DOUBLE`
+and `seekable` as `MPV_FORMAT_FLAG` to drive the seek bar. Seek using the
+`seek` command with seconds and the `absolute` flag when seekable. If
+duration is unavailable, display elapsed time until metadata arrives.
+
+For a CLI check with the same profile and URL, run
+
+```sh
+mpv --no-config --wireguard-config=/absolute/path/client.conf "https://example.org/video.mp4"
+```
+
+### Profile and routing
 
 The profile needs one [Interface] with PrivateKey, IPv4 Address in CIDR
 notation and IPv4 DNS, then one [Peer] with PublicKey, numeric Endpoint
@@ -88,16 +149,15 @@ initialization to fail. Startup does not establish peer reachability.
 
 The player owns the tunnel until shutdown. Recreate the player to change
 profiles. On Linux the shared library stays mapped after dlclose because
-the Go runtime retains background threads. An empty path uses ordinary networking. The built-in wireguard-go
-stack uses an authenticated loopback SOCKS bridge for curl, including DNS
+the Go runtime retains background threads. The built-in wireguard-go stack uses an authenticated loopback SOCKS bridge for curl, including DNS
 and nested HTTP requests. It takes precedence over http-proxy and NO_PROXY.
 The original media URL and byte-range requests stay intact. Servers must
 support seeking and supply usable metadata. Live streams may lack a duration.
 
 Only IPv4 TCP via curl is covered, with up to 32 connections. External
 programs such as yt-dlp and other network stacks are outside this route.
-Use OS VPN controls for device-wide coverage. Configure a trusted CA file
-on mobile. Avoid concurrent players sharing the same peer key because
+Use OS VPN controls for device-wide coverage. If the mobile build needs a CA bundle, supply its app-private path via
+`tls-ca-file` before playback. Avoid concurrent players sharing the same peer key because
 WireGuard can move the peer endpoint between them.
 
 ## Platform builds

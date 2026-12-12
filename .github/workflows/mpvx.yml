@@ -177,6 +177,20 @@ jobs:
           fi
           git -C "$core" fetch --depth=1 origin "$HOMEBREW_CORE_REVISION"
           git -C "$core" checkout --detach FETCH_HEAD
+          # Current Brew rejects an autobump reason in the pinned formulae.
+          # This metadata is unrelated to installation and bottle selection.
+          git -C "$core" grep -lzF 'no_autobump! because: :requires_manual_review' -- Formula |
+            python3 -c '
+          import sys
+          from pathlib import Path
+
+          old = b"no_autobump! because: :requires_manual_review"
+          new = b"no_autobump! because: \"requires manual review\""
+          for name in sys.stdin.buffer.read().split(b"\0"):
+              if name:
+                  path = Path(sys.argv[1]) / name.decode()
+                  path.write_bytes(path.read_bytes().replace(old, new))
+          ' "$core"
           {
             echo "cellar=$(brew --cellar)"
             echo "system=$(sw_vers -productVersion)"
@@ -195,6 +209,7 @@ jobs:
 
       - name: Install Intel dependencies
         if: matrix.homebrew != ''
+        shell: bash
         timeout-minutes: 45
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -203,6 +218,9 @@ jobs:
         run: |
           if brew list ffmpeg >/dev/null 2>&1; then
             brew unlink ffmpeg
+          fi
+          if brew list pkgconf >/dev/null 2>&1; then
+            brew unlink pkgconf
           fi
           brew install ninja pkgconf libass curl luajit
           brew deps libplacebo | xargs brew install

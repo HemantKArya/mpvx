@@ -196,5 +196,11 @@ else
     cp "$work/luajit/COPYRIGHT" "$work/sdk/LICENSE.LuaJIT"
     ninja -C "$out" -j4
     libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$out/libmpvxwg.a" "$p"/lib/*.a
+    # Check that the exported SDK contains the Go entry point and libmpv.
+    xcrun nm -gU "$work/sdk/libmpvx.a" | awk '
+        $NF == "_mpvx_wg_start" { tunnel = 1 }
+        $NF == "_mpv_create" { player = 1 }
+        END { if (!tunnel || !player) exit 1 }
+    '
 fi
 tar czf "dist/mpvx-$target.tar.gz" -C "$work" sdk

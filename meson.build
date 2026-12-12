@@ -1796,7 +1796,11 @@ if features['mpvx']
     wg = custom_target('mpvx-wireguard', output: host_machine.system() == 'android' ? 'libmpvxwg.so' : 'libmpvxwg.a',
         input: files('mpvx/tunnel/main.go', 'mpvx/tunnel/go.mod', 'mpvx/tunnel/go.sum'),
         command: [python, files('mpvx/tunnel/build.py'), find_program('go', native: true),
-                  target, '@OUTPUT@'], build_by_default: true)
+                  target, '@OUTPUT@'], build_by_default: true,
+        # Meson keeps an installed archive as a separate static link dependency.
+        # The iOS SDK combines it with libmpv using Apple's libtool.
+        install: get_option('libmpv') and get_option('default_library') != 'shared',
+        install_dir: get_option('libdir'))
     dependencies += declare_dependency(link_with: wg)
     if host_machine.system() == 'windows'
         foreach lib : ['ws2_32', 'winmm', 'ntdll', 'bcrypt', 'iphlpapi', 'userenv']

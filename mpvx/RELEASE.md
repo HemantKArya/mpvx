@@ -4,7 +4,11 @@ Build with Meson, Go and cgo. Use `-Dmpvx=true -Dlibcurl=enabled`.
 Set `-Dmpvx-target` for a cross build. See the `mpvx builds` workflow for
 the toolchain and playback dependencies.
 
-The workflow keeps the Prexa SDK asset layouts and filenames. It builds
+Only version tag pushes, manual runs, and monthly checks for a new upstream
+release can start the MPVX platform matrix. The upstream build workflow is
+available as a separate manual run.
+
+The workflow keeps the SDK asset layouts and filenames. It builds
 Linux x64 and ARM64 CLI, SDK and AppImage packages, Windows x64 and ARM64
 GPL and LGPL CLI and SDK packages, Android libraries for four ABIs,
 an iOS device and simulator XCFramework, and an Apple Silicon macOS SDK
@@ -27,8 +31,10 @@ AVFoundation, Foundation, Security, OpenGLES, C++ and zlib.
 
 The workflow checks for a newer official stable tag on the first day of
 each month at 05:17 UTC. To check immediately, select **Run workflow**,
-choose a branch, and enable `check_latest_upstream` with both tag inputs
+choose a ref, and enable `check_latest_upstream` with both tag inputs
 empty. Both checks skip builds when the latest release matches the base.
+An explicit `release_tag` takes precedence over the checkbox and publishes
+the selected ref. An `upstream_tag` selects a candidate build without publishing.
 
 When a newer release is available, the workflow applies the diff from the revision in `mpvx/upstream-base` to that release and
 runs the platform matrix. Use the `upstream_tag` input to test a specific

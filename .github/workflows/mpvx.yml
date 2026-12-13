@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       check_latest_upstream:
-        description: Check and build the latest stable upstream mpv release if it changed
+        description: Check the latest stable upstream release (ignored when a tag input is set)
         type: boolean
         default: false
       upstream_tag:
@@ -18,9 +18,6 @@ on:
     - cron: "17 5 1 * *"
   push:
     tags: ["v*", "mpvx-*"]
-    branches: [prexa, master, main]
-  pull_request:
-    branches: [prexa, master, main]
 permissions:
   contents: read
 jobs:
@@ -40,11 +37,15 @@ jobs:
         shell: bash
         run: |
           tag="$UPSTREAM_TAG"
-          if [[ "$GITHUB_EVENT_NAME" == schedule || "$CHECK_LATEST_UPSTREAM" == true ]]; then
-            if [[ -n "$tag" || -n "$RELEASE_TAG" || "$GITHUB_REF_TYPE" == tag ]]; then
-              echo "::error::Check latest upstream requires a branch and empty tag inputs."
-              exit 1
-            fi
+          if [[ -n "$RELEASE_TAG" && -n "$tag" ]]; then
+            echo "::error::Use release_tag to publish the selected ref or upstream_tag to test upstream."
+            exit 1
+          fi
+          if [[ -n "$RELEASE_TAG" && "$CHECK_LATEST_UPSTREAM" == true ]]; then
+            echo "::notice::release_tag takes precedence over check_latest_upstream."
+          fi
+          if [[ -z "$RELEASE_TAG" && -z "$tag" ]] &&
+             [[ "$GITHUB_EVENT_NAME" == schedule || "$CHECK_LATEST_UPSTREAM" == true ]]; then
             tag=$(gh release view -R mpv-player/mpv --json tagName --jq .tagName)
             base=$(cat mpvx/upstream-base)
             current=$(git ls-remote https://github.com/mpv-player/mpv.git "refs/tags/$tag^{}" | cut -f1)
@@ -58,7 +59,6 @@ jobs:
           fi
           if [[ -n "$tag" ]]; then
             [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            [[ -z "$RELEASE_TAG" && "$GITHUB_REF_TYPE" != tag ]]
           fi
           echo "upstream_tag=$tag" >> "$GITHUB_OUTPUT"
           echo 'run=true' >> "$GITHUB_OUTPUT"
@@ -264,7 +264,6 @@ jobs:
           name: mpvx-macos-15
           path: "*.tar.gz"
   release-files:
-    if: github.event_name != 'pull_request'
     permissions:
       contents: write
     concurrency:
@@ -279,7 +278,7 @@ jobs:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
         run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
       - name: Resolve release tag
-        if: github.ref_type == 'tag' || inputs.release_tag != ''
+        if: needs.source.outputs.upstream_tag == '' && (github.ref_type == 'tag' || inputs.release_tag != '')
         env:
           REQUESTED_TAG: ${{ inputs.release_tag }}
         shell: bash
@@ -336,7 +335,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: github.ref_type == 'tag' || inputs.release_tag != ''
+        if: needs.source.outputs.upstream_tag == '' && (github.ref_type == 'tag' || inputs.release_tag != '')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

@@ -1,4 +1,4 @@
-# MPVX for Prexa
+# MPVX
 
 This branch starts from the official mpv v0.42.0 release. It adds two
 features, enabled together by passing `-Dmpvx=true -Dlibcurl=enabled` to Meson.

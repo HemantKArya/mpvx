@@ -1,4 +1,4 @@
-# MPVX for Prexa
+# MPVX
 
 [Build and embedding guide](mpvx/README.md) ? [Artifacts and upstream updates](mpvx/RELEASE.md)
 

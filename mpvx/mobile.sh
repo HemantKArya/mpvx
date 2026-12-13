@@ -84,7 +84,8 @@ $apple_properties
 CROSS
 cross+=(--cross-file="$work/cross.ini")
 fetch() {
-    local name=$1 url=$2 archive=$1.tar checksum
+    local name=$1 url archive=$1.tar checksum retries=4 timeout=90 verified=no
+    shift
     [[ ! -d $name ]] || return 0
     checksum=$(awk -v archive="$archive" '$2 == archive { print $1 }' "$root/mpvx/mobile.sha256")
     if [[ -z $checksum ]]; then
@@ -92,11 +93,25 @@ fetch() {
         return 1
     fi
     if [[ ! -f $archive ]] || ! printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c -; then
-        echo "Downloading $name from $url"
-        curl --retry 4 --retry-all-errors --retry-max-time 180 --connect-timeout 15 --max-time 90 \
-            -fLsS "$url" -o "$archive.part"
-        printf '%s  %s\n' "$checksum" "$archive.part" | shasum -a 256 -c -
-        mv "$archive.part" "$archive"
+        # Switch mirrors promptly on an outage. Keep retries for single origins.
+        if (( $# > 1 )); then retries=0; timeout=30; fi
+        for url in "$@"; do
+            echo "Downloading $name from $url"
+            if curl --retry "$retries" --retry-all-errors --retry-max-time 180 \
+                    --connect-timeout 15 --max-time "$timeout" --proto '=https' \
+                    -fLsS "$url" -o "$archive.part" &&
+               printf '%s  %s\n' "$checksum" "$archive.part" | shasum -a 256 -c -; then
+                mv "$archive.part" "$archive"
+                verified=yes
+                break
+            fi
+            rm -f "$archive.part"
+            echo "Failed to fetch verified $name from $url" >&2
+        done
+        if [[ $verified != yes ]]; then
+            echo "No verified source available for $name" >&2
+            return 1
+        fi
     fi
     mkdir "$name"
     tar xf "$archive" --strip-components=1 -C "$name"
@@ -107,7 +122,11 @@ build_dep() {
     meson setup "$src-build" "$src" "${cross[@]}" --prefix="$p" --libdir=lib --default-library=static "$@"
     ninja -C "$src-build" -j4 install
 }
-fetch freetype https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz
+fetch freetype \
+    https://distfiles.macports.org/freetype/freetype-2.13.3.tar.xz \
+    https://sources.buildroot.net/freetype/freetype-2.13.3.tar.xz \
+    https://download-mirror.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz \
+    https://downloads.sourceforge.net/project/freetype/freetype2/2.13.3/freetype-2.13.3.tar.xz
 fetch fribidi https://github.com/fribidi/fribidi/releases/download/v1.0.16/fribidi-1.0.16.tar.xz
 fetch harfbuzz https://github.com/harfbuzz/harfbuzz/releases/download/10.4.0/harfbuzz-10.4.0.tar.xz
 fetch libass https://github.com/libass/libass/releases/download/0.17.3/libass-0.17.3.tar.xz

@@ -125,6 +125,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y nasm ninja-build pkg-config
       - if: runner.os == 'macOS'
         run: brew install nasm ninja pkgconf
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mpvx-${{ matrix.target }}/*.tar
+          key: mobile-sources-v1-${{ matrix.target }}-${{ hashFiles('mpvx/mobile.sha256') }}
       - run: |
           rustup target add "${{ matrix.target }}"
           python3 -m venv "$RUNNER_TEMP/venv"

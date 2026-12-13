@@ -30,7 +30,7 @@ jobs:
       run: ${{ steps.resolve.outputs.run }}
       upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,7 +80,7 @@ jobs:
       - run: |
           apt-get update
           apt-get install -y --no-install-recommends curl squashfs-tools git ca-certificates openssl build-essential pkg-config meson ninja-build nasm python3-jinja2 libcurl4-openssl-dev libssl-dev libxml2-dev zlib1g-dev libass-dev libunibreak-dev libx11-dev libxext-dev libxrandr-dev libxss-dev libxpresent-dev libxinerama-dev libxkbcommon-dev libxfixes-dev libegl-dev libgl-dev libluajit-5.1-dev xvfb xauth libvulkan-dev libpulse-dev libasound2-dev ffmpeg
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - if: needs.source.outputs.upstream_tag != ''
         env:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
@@ -133,7 +133,7 @@ jobs:
     env:
       WINEPREFIX: /tmp/wine
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - if: needs.source.outputs.upstream_tag != ''
         env:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
@@ -170,7 +170,7 @@ jobs:
           - {os: macos-15, target: x86_64-apple-ios}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - if: needs.source.outputs.upstream_tag != ''
         env:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
@@ -228,7 +228,7 @@ jobs:
     if: needs.source.outputs.run == 'true'
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - if: needs.source.outputs.upstream_tag != ''
         env:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
@@ -273,7 +273,7 @@ jobs:
     needs: [source, linux, windows, mobile, xcframework, macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - if: needs.source.outputs.upstream_tag != ''
         env:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}

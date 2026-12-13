@@ -202,7 +202,7 @@ jobs:
     needs: mobile
     runs-on: macos-15
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           pattern: mpvx-*apple-ios*
           path: inputs
@@ -298,7 +298,7 @@ jobs:
             exit 1
           fi
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           path: packages
       - env:

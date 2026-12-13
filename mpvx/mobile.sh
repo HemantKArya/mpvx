@@ -227,12 +227,23 @@ else
         -Daudiounit=enabled -Davfoundation=enabled -Dlua=luajit
     cp "$work/luajit/COPYRIGHT" "$work/sdk/LICENSE.LuaJIT"
     ninja -C "$out" -j4
-    libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$out/libmpvxwg.a" "$out/libmpvx_native.a" "$p"/lib/*.a
-    # Check that the exported SDK contains the Go entry point and libmpv.
+    # Rust's sysroot objects contain native code and embedded LLVM IR. Strip
+    # the IR before Xcode's libtool and nm read the archive.
+    rust_host=$(rustc -vV | awk '$1 == "host:" {print $2}')
+    rust_objcopy="$(rustc --print sysroot)/lib/rustlib/$rust_host/bin/llvm-objcopy"
+    if [[ ! -x "$rust_objcopy" ]]; then
+        echo "Install the Rust llvm-tools component with rustup component add llvm-tools" >&2
+        exit 1
+    fi
+    "$rust_objcopy" --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline \
+        "$out/libmpvx_native.a" "$work/libmpvx_native.a"
+    libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$out/libmpvxwg.a" "$work/libmpvx_native.a" "$p"/lib/*.a
+    # Check that the exported SDK contains the Go, Rust and libmpv entry points.
     xcrun nm -gU "$work/sdk/libmpvx.a" | awk '
         $NF == "_mpvx_wg_start" { tunnel = 1 }
         $NF == "_mpv_create" { player = 1 }
-        END { if (!tunnel || !player) exit 1 }
+        $NF == "_mpvx_dot" { native = 1 }
+        END { if (!tunnel || !player || !native) exit 1 }
     '
 fi
 tar czf "dist/mpvx-$target.tar.gz" -C "$work" sdk

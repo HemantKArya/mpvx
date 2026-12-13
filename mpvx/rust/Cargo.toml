@@ -16,4 +16,6 @@ serde = "1"
 [profile.release]
 panic = "abort"
 codegen-units = 1
-lto = "thin"
+# Static consumers may also link subrandr. Preserve the original Rust
+# runtime archive members so the linker can resolve them only once.
+lto = "off"

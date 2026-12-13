@@ -85,7 +85,8 @@ ANDROID_NDK_HOME pointing to NDK r27c or compatible, the matching rustup
 target, Go 1.26, CMake, Ninja, NASM, Meson, pkg-config, Jinja2 and jsonschema.
 Use an isolated RUNNER_TEMP for each fresh build. Other triples are listed in
 .github/workflows/mpvx.yml. The script checks downloaded tarballs against
-mpvx/mobile.sha256 and pins libplacebo by commit. iOS needs Xcode. Link
+mpvx/mobile.sha256 and pins libplacebo by commit. iOS needs Xcode and the
+Rust `llvm-tools` component (`rustup component add llvm-tools`). Link
 the iOS static libraries with the platform frameworks used by your app and
 the dependencies, including C++, zlib, CoreMedia, CoreVideo, VideoToolbox,
 AudioToolbox, AVFoundation, Foundation, Security and OpenGLES. The iOS SDK

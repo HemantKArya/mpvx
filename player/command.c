@@ -54,9 +54,6 @@
 #include "input/keycodes.h"
 #include "sub/osd_state.h"
 #include "stream/stream.h"
-#if HAVE_MPVX
-#include "stream/stream_curl.h"
-#endif
 #include "demux/demux.h"
 #include "demux/stheader.h"
 #include "common/playlist.h"
@@ -830,23 +827,6 @@ static int mp_property_vo_delayed_frame_count(void *ctx, struct m_property *prop
     return m_property_int_ro(action, arg, vo_get_delayed_count(mpctx->video_out));
 }
 
-static int mp_property_vo_presentation_delay(void *ctx, struct m_property *prop,
-                                             int action, void *arg)
-{
-    MPContext *mpctx = ctx;
-    if (!mpctx->vo_chain)
-        return M_PROPERTY_UNAVAILABLE;
-    double delay = vo_get_presentation_delay(mpctx->video_out);
-    if (isnan(delay))
-        return M_PROPERTY_UNAVAILABLE;
-    if (action == M_PROPERTY_PRINT || action == M_PROPERTY_FIXED_LEN_PRINT) {
-        *(char **)arg = mp_format_double(NULL, delay, 5, true, false,
-                                         action != M_PROPERTY_FIXED_LEN_PRINT);
-        return M_PROPERTY_OK;
-    }
-    return m_property_double_ro(action, arg, delay);
-}
-
 /// Current position in percent (RW)
 static int mp_property_percent_pos(void *ctx, struct m_property *prop,
                                    int action, void *arg)
@@ -1154,26 +1134,6 @@ static int mp_property_list_chapters(void *ctx, struct m_property *prop,
     }
     }
     return m_property_read_list(action, arg, count, get_chapter_entry, mpctx);
-}
-
-void mp_apply_edition(struct MPContext *mpctx, int new_ed)
-{
-    struct demuxer *demuxer = mpctx->demuxer;
-    demuxer->edition = new_ed;
-    for (int t = 0; t < STREAM_TYPE_COUNT; t++) {
-        for (int i = 0; i < num_ptracks[t]; i++) {
-            struct track *sel = select_default_track(mpctx, i, t);
-            if (sel != mpctx->current_track[i][t])
-                mp_switch_track_n(mpctx, i, t, sel, 0);
-        }
-    }
-    if (demuxer->ts_resets_possible) {
-        reset_playback_state(mpctx);
-        demux_flush(demuxer);
-    }
-    mp_notify_property(mpctx, "current-edition");
-    print_track_list(mpctx,
-        mp_tprintf(42, "Selected edition %d:", demuxer->edition));
 }
 
 static int mp_property_current_edition(void *ctx, struct m_property *prop,
@@ -1723,36 +1683,15 @@ static int mp_property_demuxer_cache_state(void *ctx, struct m_property *prop,
 
     struct mpv_node *ranges =
         node_map_add(r, "seekable-ranges", MPV_FORMAT_NODE_ARRAY);
-    double pos = get_current_time(mpctx);
-    double ahead = -1, behind = -1;
     for (int n = s.num_seek_ranges - 1; n >= 0; n--) {
         struct demux_seek_range *range = &s.seek_ranges[n];
         struct mpv_node *sub = node_array_add(ranges, MPV_FORMAT_NODE_MAP);
         node_map_add_double(sub, "start", range->start);
         node_map_add_double(sub, "end", range->end);
-        if (pos >= range->start && pos <= range->end) {
-            ahead = MPMAX(ahead, range->end - pos);
-            behind = MPMAX(behind, pos - range->start);
-        }
-    }
-    if (ahead >= 0) {
-        node_map_add_double(r, "seekable-ahead", ahead);
-        node_map_add_double(r, "seekable-behind", behind);
     }
 
     return M_PROPERTY_OK;
 }
-
-#if HAVE_MPVX
-static int mp_property_mpvx_stats(void *ctx, struct m_property *prop,
-                                  int action, void *arg)
-{
-    MPContext *mpctx = ctx;
-    char json[128];
-    mp_curl_stats(mpctx->global, json, sizeof(json));
-    return m_property_strdup_ro(action, arg, json);
-}
-#endif
 
 static int mp_property_demuxer_start_time(void *ctx, struct m_property *prop,
                                           int action, void *arg)
@@ -2191,9 +2130,7 @@ static int get_track_entry(int item, int action, void *arg, void *ctx)
     struct sh_stream *sh = track->stream;
 
     double par = 0.0;
-    if (p.dar_h && p.disp_w)
-        par = p.dar_w * (double) p.disp_h / (p.dar_h * (double) p.disp_w);
-    else if (p.par_h)
+    if (p.par_h)
         par = p.par_w / (double) p.par_h;
 
     int order = -1;
@@ -4778,7 +4715,6 @@ static const struct m_property mp_properties_base[] = {
     {"decoder-frame-drop-count", mp_property_frame_drop_dec},
     {"frame-drop-count", mp_property_frame_drop_vo},
     {"vo-delayed-frame-count", mp_property_vo_delayed_frame_count},
-    {"vo-presentation-delay", mp_property_vo_presentation_delay},
     {"percent-pos", mp_property_percent_pos},
     {"time-pos", mp_property_time_pos},
     {"time-remaining", mp_property_remaining},
@@ -4807,9 +4743,6 @@ static const struct m_property mp_properties_base[] = {
     {"demuxer-cache-time", mp_property_demuxer_cache_time},
     {"demuxer-cache-idle", mp_property_demuxer_cache_idle},
     {"demuxer-start-time", mp_property_demuxer_start_time},
-#if HAVE_MPVX
-    {"mpvx-net-stats", mp_property_mpvx_stats},
-#endif
     {"demuxer-cache-state", mp_property_demuxer_cache_state},
     {"cache-buffering-state", mp_property_cache_buffering},
     {"paused-for-cache", mp_property_paused_for_cache},
@@ -5004,8 +4937,7 @@ static const char *const *const mp_event_property_change[] = {
       "percent-pos", "time-remaining", "playtime-remaining", "playback-time",
       "estimated-vf-fps", "total-avsync-change", "audio-speed-correction",
       "video-speed-correction", "vo-delayed-frame-count", "mistimed-frame-count",
-      "vsync-ratio", "estimated-display-fps",
-      "vsync-jitter", "sub-text",
+      "vsync-ratio", "estimated-display-fps", "vsync-jitter", "sub-text",
       "secondary-sub-text", "audio-bitrate", "video-bitrate", "sub-bitrate",
       "decoder-frame-drop-count", "frame-drop-count", "video-frame-info",
       "vf-metadata", "af-metadata", "sub-start", "sub-end", "secondary-sub-start",
@@ -5036,7 +4968,6 @@ static const char *const *const mp_event_property_change[] = {
     E(MP_EVENT_WIN_STATE2, "display-hidpi-scale"),
     E(MP_EVENT_FOCUS, "focused"),
     E(MP_EVENT_AMBIENT_LIGHTING_CHANGED, "ambient-light"),
-    E(MP_EVENT_PRESENTATION_DELAY, "vo-presentation-delay"),
     E(MP_EVENT_CHANGE_PLAYLIST, "playlist", "playlist-pos", "playlist-pos-1",
       "playlist-count", "playlist/count", "playlist-current-pos",
       "playlist-playing-pos"),
@@ -5629,10 +5560,6 @@ static void cmd_overlay_add(void *pcmd)
         MP_ERR(mpctx, "overlay-add: inconsistent parameters\n");
         goto error;
     }
-#ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
-    // The source is memory, an fd or a file, never the fuzzer input.
-    goto error;
-#endif
     struct overlay overlay = {
         .source = mp_image_alloc(IMGFMT_BGRA, w, h),
         .x = x,
@@ -8684,7 +8611,21 @@ void mp_option_run_callback(struct MPContext *mpctx, struct mp_option_callback *
                     int new_ed = opts->edition_id;
                     if (new_ed < 0 || new_ed >= demuxer->num_editions)
                         new_ed = 0;
-                    mp_apply_edition(mpctx, new_ed);
+                    demuxer->edition = new_ed;
+                    for (int t = 0; t < STREAM_TYPE_COUNT; t++) {
+                        for (int i = 0; i < num_ptracks[t]; i++) {
+                            struct track *sel = select_default_track(mpctx, i, t);
+                            if (sel != mpctx->current_track[i][t])
+                                mp_switch_track_n(mpctx, i, t, sel, 0);
+                        }
+                    }
+                    if (demuxer->ts_resets_possible) {
+                        reset_playback_state(mpctx);
+                        demux_flush(demuxer);
+                    }
+                    mp_notify_property(mpctx, "current-edition");
+                    print_track_list(mpctx,
+                        mp_tprintf(42, "Selected edition %d:", demuxer->edition));
                 } else if (disc_nav_get_stream(mpctx)) {
                     unsigned new_title = opts->edition_id;
                     stream_control(demuxer->stream,
@@ -8727,9 +8668,7 @@ void mp_option_run_callback(struct MPContext *mpctx, struct mp_option_callback *
 
     if (opt_ptr == &opts->audio_delay) {
         if (mpctx->ao_chain) {
-            double change = mpctx->opts->audio_delay - mpctx->ao_chain->delay;
-            mpctx->delay += change;
-            mpctx->ao_chain->delayed_start_gap += change;
+            mpctx->delay += mpctx->opts->audio_delay - mpctx->ao_chain->delay;
             mpctx->ao_chain->delay = mpctx->opts->audio_delay;
         }
         mp_wakeup_core(mpctx);

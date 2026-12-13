@@ -162,19 +162,11 @@ else
 fi
 (cd tls && ./Configure "$ssl_target" "${ssl_flags[@]}" --prefix="$p" --libdir=lib \
     no-shared no-tests no-apps no-module no-legacy no-dso && make -j4 install_sw)
-fetch nghttp3 https://github.com/ngtcp2/nghttp3/releases/download/v1.19.0/nghttp3-1.19.0.tar.xz
-(cd nghttp3 && ./configure --host="$host" --prefix="$p" --disable-shared --enable-static \
-    && make -C lib -j4 install)
-fetch nghttp2 https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1.71.0.tar.xz
-(cd nghttp2 && ./configure --host="$host" --prefix="$p" --enable-lib-only \
-    --disable-shared --enable-static && make -C lib -j4 install)
 fetch curl https://curl.se/download/curl-8.18.0.tar.xz
 (cd curl && ./configure --host="$host" --prefix="$p" --disable-shared --enable-static \
-    --with-openssl="$p" --with-openssl-quic --with-nghttp3="$p" --without-libpsl --without-brotli --without-zstd --without-libidn2 \
-    --with-nghttp2="$p" --disable-ldap --disable-ldaps --disable-manual --without-ca-bundle \
+    --with-openssl="$p" --without-libpsl --without-brotli --without-zstd --without-libidn2 \
+    --disable-ldap --disable-ldaps --disable-manual --without-ca-bundle \
     "$ca_path" && make -C lib -j4 install && make -C include install && cp libcurl.pc "$p/lib/pkgconfig/")
-grep -q '^#define USE_NGHTTP2 1' curl/lib/curl_config.h
-grep -q '^#define USE_OPENSSL_QUIC 1' curl/lib/curl_config.h
 fetch ff https://github.com/FFmpeg/FFmpeg/archive/22b33bc19642b4bb46470fb06dd78706c07d8eb9.tar.gz
 (cd ff && ./configure --prefix="$p" --target-os="$system" --arch="$arch" --enable-cross-compile \
     --cc="$CC" --cxx="$CXX" --ar="$AR" --nm="$NM" --strip="$STRIP" --ranlib="$RANLIB" \
@@ -211,7 +203,6 @@ out=$work/mpv-build
 mkdir -p dist "$work/sdk/include/mpv"
 cp include/mpv/*.h mpvx/preview.h "$work/sdk/include/mpv/"
 cp LICENSE* Copyright mpvx/README.md mpvx/RELEASE.md "$work/sdk/"
-cp -r mpvx/results "$work/sdk/"
 if [[ $system = android ]]; then
     meson setup "$out" "${cross[@]}" "${args[@]}" -Dlua=disabled -Dc_link_args="-Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL -lc++_static -lc++abi -lunwind -lz -llog"
     ninja -C "$out" -j4
@@ -227,23 +218,12 @@ else
         -Daudiounit=enabled -Davfoundation=enabled -Dlua=luajit
     cp "$work/luajit/COPYRIGHT" "$work/sdk/LICENSE.LuaJIT"
     ninja -C "$out" -j4
-    # Rust's sysroot objects contain native code and embedded LLVM IR. Strip
-    # the IR before Xcode's libtool and nm read the archive.
-    rust_host=$(rustc -vV | awk '$1 == "host:" {print $2}')
-    rust_objcopy="$(rustc --print sysroot)/lib/rustlib/$rust_host/bin/llvm-objcopy"
-    if [[ ! -x "$rust_objcopy" ]]; then
-        echo "Install the Rust llvm-tools component with rustup component add llvm-tools" >&2
-        exit 1
-    fi
-    "$rust_objcopy" --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline \
-        "$out/libmpvx_native.a" "$work/libmpvx_native.a"
-    libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$out/libmpvxwg.a" "$work/libmpvx_native.a" "$p"/lib/*.a
-    # Check that the exported SDK contains the Go, Rust and libmpv entry points.
+    libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$out/libmpvxwg.a" "$p"/lib/*.a
+    # Check that the exported SDK contains the Go and libmpv entry points.
     xcrun nm -gU "$work/sdk/libmpvx.a" | awk '
         $NF == "_mpvx_wg_start" { tunnel = 1 }
         $NF == "_mpv_create" { player = 1 }
-        $NF == "_mpvx_dot" { native = 1 }
-        END { if (!tunnel || !player || !native) exit 1 }
+        END { if (!tunnel || !player) exit 1 }
     '
 fi
 tar czf "dist/mpvx-$target.tar.gz" -C "$work" sdk

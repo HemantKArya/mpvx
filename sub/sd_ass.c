@@ -103,7 +103,7 @@ static void fill_plaintext(struct sd *sd, double pts);
 static const struct sd_filter_functions *const filters[] = {
     // Note: list order defines filter order.
     &sd_filter_sdh,
-#if HAVE_POSIX || HAVE_MPVX
+#if HAVE_POSIX
     &sd_filter_regex,
 #endif
 #if HAVE_JAVASCRIPT
@@ -1264,15 +1264,8 @@ bstr sd_ass_pkt_text(struct sd_filter *ft, struct demux_packet *pkt, int offset)
 
 bstr sd_ass_to_plaintext(char **out, const char *in)
 {
-    // Appending writes a terminator after each character, so aliased input
-    // cannot be read from the same buffer while converting it.
-    bool in_place = *out == in;
-    bstr b = {in_place ? NULL : *out};
+    bstr b = {*out};
     ass_to_plaintext(&b, in);
-    if (in_place)
-        talloc_free(*out);
-    if (!b.start)
-        b.start = talloc_strdup(NULL, "");
     *out = b.start;
     return b;
 }

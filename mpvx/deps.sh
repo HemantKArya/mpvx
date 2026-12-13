@@ -1,15 +1,7 @@
 #!/bin/bash
 set -eu
 # Build pinned playback dependencies in an isolated CI container.
-pins=$PWD/mpvx/mobile.sha256
 cd /tmp
-curl -fsSL --retry 4 --retry-all-errors https://curl.se/download/curl-8.18.0.tar.xz -o curl.tar
-grep '  curl.tar$' "$pins" | sha256sum -c -
-tar xf curl.tar
-(cd curl-8.18.0 && ./configure --prefix=/opt/mpvx --with-openssl --with-openssl-quic \
-    --with-nghttp3 --disable-static --without-libpsl --disable-ldap --disable-ldaps &&
-    make -j"$(nproc)" install)
-LD_LIBRARY_PATH=/opt/mpvx/lib /opt/mpvx/bin/curl -V | grep -w HTTP3
 if [ ! -d pl ]; then
     git clone --filter=blob:none https://github.com/haasn/libplacebo.git pl
     git -C pl checkout ac109d5af25577ad7deaab275ca7db73962e3112

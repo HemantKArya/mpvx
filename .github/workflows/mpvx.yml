@@ -2,10 +2,20 @@ name: mpvx builds
 on:
   workflow_dispatch:
     inputs:
+      check_latest_upstream:
+        description: Check and build the latest stable upstream mpv release if it changed
+        type: boolean
+        default: false
+      upstream_tag:
+        description: Test the patch on a different upstream mpv release
+        type: string
+        required: false
       release_tag:
         description: Exact Git tag to publish (leave empty for a build-only run on a branch)
         type: string
         required: false
+  schedule:
+    - cron: "17 5 1 * *"
   push:
     tags: ["v*", "mpvx-*"]
     branches: [prexa, master, main]
@@ -14,7 +24,47 @@ on:
 permissions:
   contents: read
 jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.resolve.outputs.run }}
+      upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          CHECK_LATEST_UPSTREAM: ${{ inputs.check_latest_upstream }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          tag="$UPSTREAM_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$CHECK_LATEST_UPSTREAM" == true ]]; then
+            if [[ -n "$tag" || -n "$RELEASE_TAG" || "$GITHUB_REF_TYPE" == tag ]]; then
+              echo "::error::Check latest upstream requires a branch and empty tag inputs."
+              exit 1
+            fi
+            tag=$(gh release view -R mpv-player/mpv --json tagName --jq .tagName)
+            base=$(cat mpvx/upstream-base)
+            current=$(git ls-remote https://github.com/mpv-player/mpv.git "refs/tags/$tag^{}" | cut -f1)
+            if [[ -z "$current" ]]; then
+              current=$(git ls-remote https://github.com/mpv-player/mpv.git "refs/tags/$tag" | cut -f1)
+            fi
+            if [[ "$current" == "$base" ]]; then
+              echo 'run=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if [[ -n "$tag" ]]; then
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ -z "$RELEASE_TAG" && "$GITHUB_REF_TYPE" != tag ]]
+          fi
+          echo "upstream_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo 'run=true' >> "$GITHUB_OUTPUT"
   linux:
+    needs: source
+    if: needs.source.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -29,16 +79,23 @@ jobs:
     steps:
       - run: |
           apt-get update
-          apt-get install -y --no-install-recommends curl squashfs-tools git ca-certificates rustc cargo openssl python3-aioquic libnghttp2-dev libnghttp3-dev golang-go build-essential pkg-config meson ninja-build nasm python3-jinja2 libcurl4-openssl-dev libssl-dev libxml2-dev zlib1g-dev libass-dev libunibreak-dev libx11-dev libxext-dev libxrandr-dev libxss-dev libxpresent-dev libxinerama-dev libxkbcommon-dev libxfixes-dev libegl-dev libgl-dev libluajit-5.1-dev xvfb xauth libvulkan-dev libpulse-dev libasound2-dev ffmpeg
+          apt-get install -y --no-install-recommends curl squashfs-tools git ca-certificates openssl build-essential pkg-config meson ninja-build nasm python3-jinja2 libcurl4-openssl-dev libssl-dev libxml2-dev zlib1g-dev libass-dev libunibreak-dev libx11-dev libxext-dev libxrandr-dev libxss-dev libxpresent-dev libxinerama-dev libxkbcommon-dev libxfixes-dev libegl-dev libgl-dev libluajit-5.1-dev xvfb xauth libvulkan-dev libpulse-dev libasound2-dev ffmpeg
       - uses: actions/checkout@v5
+      - if: needs.source.outputs.upstream_tag != ''
+        env:
+          UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
+        run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: mpvx/tunnel/go.mod
+          cache-dependency-path: mpvx/tunnel/go.sum
       - run: bash mpvx/deps.sh
       - run: |
           meson setup build -Dmpvx=true -Dlibcurl=enabled -Dbuildtype=release -Dtests=true
           ninja -C build
-          bash mpvx/check.sh
-          python3 mpvx/test-hls.py --dash --slowdown
+          LD_LIBRARY_PATH=/opt/mpvx/lib meson test -C build --print-errorlogs
+          LD_LIBRARY_PATH=/opt/mpvx/lib python3 mpvx/test.py
           ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:rate=24 -t 6 -c:v libx264 -g 24 -movflags faststart build/wg.mp4
-          LD_LIBRARY_PATH=/opt/mpvx/lib python3 mpvx/test-http3.py
           mkdir -p build/wg-hls
           ffmpeg -loglevel error -i build/wg.mp4 -c copy -hls_time 1 -hls_playlist_type vod build/wg-hls/index.m3u8
           export MPVX_PLAYER="$PWD/build/mpv" MPVX_FIXTURE="$PWD/build/wg.mp4"
@@ -62,18 +119,9 @@ jobs:
         with:
           name: checksums${{ matrix.suffix }}
           path: dist/SHA256SUMS
-  cross-policy:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        target: [aarch64-linux-android, armv7-linux-androideabi, i686-linux-android, x86_64-linux-android, aarch64-apple-ios, x86_64-pc-windows-gnu]
-    steps:
-      - uses: actions/checkout@v5
-      - run: |
-          rustup target add ${{ matrix.target }}
-          cargo check --locked --manifest-path mpvx/rust/Cargo.toml --target "${{ matrix.target }}"
-          rustc --target ${{ matrix.target }} --edition=2021 --crate-type=lib --emit=obj -O -Cpanic=abort -Crelocation-model=pic mpvx/policy.rs -o policy.o
   windows:
+    needs: source
+    if: needs.source.outputs.run == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -86,6 +134,10 @@ jobs:
       WINEPREFIX: /tmp/wine
     steps:
       - uses: actions/checkout@v5
+      - if: needs.source.outputs.upstream_tag != ''
+        env:
+          UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
+        run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
       - uses: actions/setup-go@v6
         with:
           go-version-file: mpvx/tunnel/go.mod
@@ -103,6 +155,8 @@ jobs:
           name: mpvx-${{ matrix.target }}-${{ matrix.variant }}-sdk
           path: artifact-libmpv/
   mobile:
+    needs: source
+    if: needs.source.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -117,6 +171,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+      - if: needs.source.outputs.upstream_tag != ''
+        env:
+          UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
+        run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
       - uses: actions/setup-go@v6
         with:
           go-version-file: mpvx/tunnel/go.mod
@@ -126,13 +184,11 @@ jobs:
       - if: runner.os == 'macOS'
         run: |
           brew install nasm ninja pkgconf
-          rustup component add llvm-tools
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/mpvx-${{ matrix.target }}/*.tar
           key: mobile-sources-v1-${{ matrix.target }}-${{ hashFiles('mpvx/mobile.sha256') }}
       - run: |
-          rustup target add "${{ matrix.target }}"
           python3 -m venv "$RUNNER_TEMP/venv"
           source "$RUNNER_TEMP/venv/bin/activate"
           pip install meson jinja2 jsonschema
@@ -168,9 +224,15 @@ jobs:
           name: mpvx-ios-frameworks
           path: mpvx-ios.zip
   macos:
+    needs: source
+    if: needs.source.outputs.run == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
+      - if: needs.source.outputs.upstream_tag != ''
+        env:
+          UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
+        run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
       - uses: actions/setup-go@v6
         with:
           go-version-file: mpvx/tunnel/go.mod
@@ -208,10 +270,14 @@ jobs:
     concurrency:
       group: mpvx-release-${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || github.run_id }}
       cancel-in-progress: false
-    needs: [linux, windows, mobile, xcframework, macos, cross-policy]
+    needs: [source, linux, windows, mobile, xcframework, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - if: needs.source.outputs.upstream_tag != ''
+        env:
+          UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
+        run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
       - name: Resolve release tag
         if: github.ref_type == 'tag' || inputs.release_tag != ''
         env:
@@ -235,7 +301,9 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           path: packages
-      - run: |
+      - env:
+          UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
+        run: |
           mkdir release
           sudo apt-get update -qq
           sudo apt-get install -y llvm
@@ -250,12 +318,16 @@ jobs:
             fi
             tar -czf "release/$(basename "$dir").tar.gz" -C "$dir" .
           done
-          git archive --format=tar.gz --prefix=mpvx/ HEAD >release/source.tar.gz
+          git archive --format=tar.gz --prefix=mpvx/ "$(git write-tree)" >release/source.tar.gz
           cp mpvx/README.md mpvx/RELEASE.md LICENSE* Copyright release/
           git rev-parse HEAD > release/COMMIT
-          cp -r mpvx/results release/
+          if [[ -n "$UPSTREAM_TAG" ]]; then
+            git rev-parse 'FETCH_HEAD^{commit}' > release/UPSTREAM
+          else
+            cp mpvx/upstream-base release/UPSTREAM
+          fi
           cd release
-          sha256sum *.tar.gz COMMIT README.md RELEASE.md >SHA256SUMS
+          sha256sum *.tar.gz COMMIT UPSTREAM README.md RELEASE.md >SHA256SUMS
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
@@ -283,4 +355,4 @@ jobs:
             git push origin "$built_commit:$ref"
           fi
           gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" \
-            --generate-notes release/*.tar.gz release/{COMMIT,README.md,RELEASE.md,SHA256SUMS}
+            --generate-notes release/*.tar.gz release/{COMMIT,UPSTREAM,README.md,RELEASE.md,SHA256SUMS}

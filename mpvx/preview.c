@@ -66,6 +66,8 @@ static int indexed_keyframe(const char *path, int index, double seconds,
     av_dict_set(&opts, "format_whitelist", d ?
         "mov,matroska,avi,flv,mpegts,mpeg,asf,ogg,hls,dash" :
         "mov,matroska,avi,flv,mpegts,mpeg,asf,ogg", 0);
+    if (d)
+        av_dict_set(&opts, "http_persistent", "0", 0);
     int rc = avformat_open_input(&fmt, path, NULL, &opts);
     av_dict_free(&opts);
     if (rc < 0)

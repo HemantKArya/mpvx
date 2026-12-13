@@ -262,7 +262,6 @@ typedef struct MPOpts {
     char *force_configdir;
     bool use_filedir_conf;
     int hls_bitrate;
-    bool adaptive_hls, adaptive_dash;
     int edition_id;
     bool flatten_editions;
     bool disc_menu;
@@ -280,8 +279,6 @@ typedef struct MPOpts {
     int frame_dropping;
     bool video_latency_hacks;
     int term_osd;
-    int term_show_tracks;
-    int term_show_editions;
     bool term_osd_bar;
     char *term_osd_bar_chars;
     char *term_title;
@@ -341,7 +338,6 @@ typedef struct MPOpts {
 
     bool cache_pause;
     bool cache_pause_initial;
-    bool adaptive_rebuffer;
     float cache_pause_wait;
 
     struct image_writer_opts *screenshot_image_opts;

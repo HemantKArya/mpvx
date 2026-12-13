@@ -44,9 +44,9 @@
 #include "common/common.h"
 #include "common/msg.h"
 #include "common/tags.h"
+#include "common/global.h"
 #include "common/av_common.h"
 #include "misc/bstr.h"
-#include "common/global.h"
 #include "misc/charset_conv.h"
 #include "misc/thread_tools.h"
 
@@ -79,7 +79,6 @@ static void avcodec_par_destructor(void *p)
 struct demux_lavf_opts {
     int64_t probesize;
     int probeinfo;
-    bool fast_start;
     int probescore;
     float analyzeduration;
     int64_t buffersize;
@@ -95,7 +94,6 @@ struct demux_lavf_opts {
 
 const struct m_sub_options demux_lavf_conf = {
     .opts = (const m_option_t[]) {
-        {"demuxer-lavf-fast-start", OPT_BOOL(fast_start)},
         {"demuxer-lavf-probesize", OPT_BYTE_SIZE(probesize),
          M_RANGE(32, M_MAX_MEM_BYTES)},
         {"demuxer-lavf-probe-info", OPT_CHOICE(probeinfo,
@@ -1086,15 +1084,8 @@ static void build_editions(demuxer_t *demuxer)
 
     struct MPOpts *mp_opts = mp_get_config_group(NULL, demuxer->global, &mp_opt_root);
     int hls_bitrate = mp_opts->hls_bitrate;
-    bool adaptive = mp_opts->adaptive_hls && hls_bitrate >= 0 &&
-                    !strcmp(priv->avif->name, "hls") && priv->stream->is_network &&
-                    avfc->duration > 0 && !(avfc->ctx_flags & AVFMTCTX_UNSEEKABLE);
-    if (adaptive)
-        hls_bitrate = 0;
     int edition_id = mp_opts->edition_id;
     bool flatten_editions = mp_opts->flatten_editions;
-    bool prefer_video = !strcmp(priv->avif->name, "hls") &&
-                        mp_opts->stream_id[0][STREAM_VIDEO] == -1;
     TA_FREEP(&mp_opts);
     if (flatten_editions) {
         MP_VERBOSE(demuxer, "Flattening track-based editions.\n");
@@ -1107,7 +1098,6 @@ static void build_editions(demuxer_t *demuxer)
     qsort(progs, avfc->nb_programs, sizeof(progs[0]), cmp_avprogram);
     bool *nonempty = talloc_zero_array(progs, bool, avfc->nb_programs);
 
-    bool *video = talloc_zero_array(progs, bool, avfc->nb_programs);
     int first_nonempty = -1;
     for (unsigned i = 0; i < avfc->nb_programs; i++) {
         AVProgram *prog = progs[i];
@@ -1135,7 +1125,6 @@ static void build_editions(demuxer_t *demuxer)
             }
         }
 
-        video[i] = video_count > 0;
         const char *prefix = mp_tags_get_str(ed.metadata, "title");
         if (!prefix)
             prefix = mp_tags_get_str(ed.metadata, "service_name");
@@ -1185,7 +1174,7 @@ static void build_editions(demuxer_t *demuxer)
         for (int n = 0; n < demuxer->num_editions; n++) {
             AVProgram *prog = progs[n];
             int bitrate = dict_get_decimal(prog->metadata, "variant_bitrate", 0);
-            if (bitrate <= 0 || !nonempty[n] || (prefer_video && !video[n]))
+            if (bitrate <= 0 || !nonempty[n])
                 continue;
             bool ok = bitrate <= hls_bitrate;
             if (best < 0 || (ok && !best_ok) ||
@@ -1195,15 +1184,6 @@ static void build_editions(demuxer_t *demuxer)
                 best = n;
                 best_bitrate = bitrate;
                 best_ok = ok;
-            }
-        }
-        // Some HLS masters advertise rates only on audio alternatives.
-        if (best < 0 && prefer_video) {
-            for (int n = 0; n < demuxer->num_editions; n++) {
-                if (video[n]) {
-                    best = n;
-                    break;
-                }
             }
         }
         if (best >= 0)
@@ -1506,13 +1486,6 @@ static int demux_open_lavf(demuxer_t *demuxer, enum demux_check check)
     if (demuxer->opts->index_mode != 1)
         avfc->flags |= AVFMT_FLAG_IGNIDX;
 
-    // A seekable transport stream can be a finite recording. Keep FFmpeg's
-    // normal duration probe so it can read timestamps near the end.
-    bool ts = !strcmp(priv->avif->name, "mpegts");
-    bool fast_ts = ts && !priv->stream->seekable;
-    if (lavfdopts->fast_start && priv->stream->is_network && fast_ts)
-        avfc->skip_estimate_duration_from_pts = 1;
-
     if (lavfdopts->probesize) {
         if (av_opt_set_int(avfc, "probesize", lavfdopts->probesize, 0) < 0)
             MP_ERR(demuxer, "couldn't set option probesize to %"PRId64"\n",
@@ -1650,12 +1623,6 @@ static int demux_open_lavf(demuxer_t *demuxer, enum demux_check check)
     av_dict_free(&dopts);
 
     priv->avfc = avfc;
-
-    // Multivariant playlists need a full probe to discover secondary audio.
-    if (lavfdopts->fast_start && priv->stream->is_network &&
-        (fast_ts || priv->format_hack.nested_network) &&
-        avfc->nb_programs <= 1 && !avfc->max_analyze_duration)
-        avfc->max_analyze_duration = AV_TIME_BASE / 4;
 
     bool probeinfo = lavfdopts->probeinfo != 0;
     switch (lavfdopts->probeinfo) {

@@ -34,11 +34,6 @@ int main(int argc, char **argv)
     double before, after;
     assert(mpv_get_property(player, "time-pos", MPV_FORMAT_DOUBLE, &before) >= 0);
     assert(mpvx_preview_attach(&p, player) == 0);
-    char *stats = mpv_get_property_string(p.player, "mpvx-net-stats");
-    assert(stats && strstr(stats, "http-version"));
-    if (!strncmp(argv[1], "http:", 5))
-        assert(strstr(stats, "\"active\":true") && strstr(stats, "\"http-version\":10"));
-    mpv_free(stats);
     mpv_node_list *first = NULL;
     unsigned last = 0;
     for (int i = 0; i < 12; i++) {

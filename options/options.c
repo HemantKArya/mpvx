@@ -658,10 +658,6 @@ static const m_option_t mp_opts[] = {
     {"audio-display", OPT_CHOICE(audio_display, {"no", 0},
         {"embedded-first", 1}, {"external-first", 2})},
 
-#if HAVE_MPVX
-    {"hls-adaptive", OPT_BOOL(adaptive_hls)},
-    {"dash-adaptive", OPT_BOOL(adaptive_dash)},
-#endif
     {"hls-bitrate", OPT_CHOICE(hls_bitrate,
         {"no", -1}, {"min", 0}, {"max", INT_MAX}), M_RANGE(0, INT_MAX)},
 
@@ -681,9 +677,6 @@ static const m_option_t mp_opts[] = {
     {"prefetch-playlist", OPT_BOOL(prefetch_open)},
     {"cache-pause", OPT_BOOL(cache_pause)},
     {"cache-pause-initial", OPT_BOOL(cache_pause_initial)},
-#if HAVE_MPVX
-    {"cache-adaptive-rebuffer", OPT_BOOL(adaptive_rebuffer)},
-#endif
     {"cache-pause-wait", OPT_FLOAT(cache_pause_wait), M_RANGE(0, FLT_MAX)},
 
 #if HAVE_DVBIN
@@ -898,11 +891,6 @@ static const m_option_t mp_opts[] = {
     {"term-osd", OPT_CHOICE(term_osd,
         {"force", 1}, {"auto", 2}, {"no", 0}), .flags = UPDATE_OSD},
 
-    {"term-show-tracks", OPT_CHOICE(term_show_tracks,
-        {"all", 0}, {"selected", 1}, {"none", 2})},
-    {"term-show-editions", OPT_CHOICE(term_show_editions,
-        {"all", 0}, {"selected", 1}, {"none", 2})},
-
     {"term-osd-bar", OPT_BOOL(term_osd_bar), .flags = UPDATE_OSD},
     {"term-osd-bar-chars", OPT_STRING(term_osd_bar_chars), .flags = UPDATE_OSD},
     {"term-title", OPT_STRING(term_title), .flags = UPDATE_OSD},
@@ -1048,7 +1036,7 @@ static const struct MPOpts mp_default_opts = {
     .lua_load_select = true,
     .lua_load_positioning = true,
     .lua_load_commands = true,
-#if !defined(_WIN32) && !HAVE_COCOA
+#ifndef _WIN32
     .lua_load_context_menu = true,
 #endif
 #endif

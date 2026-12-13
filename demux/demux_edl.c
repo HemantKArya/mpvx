@@ -24,7 +24,6 @@
 #include <limits.h>
 #include <math.h>
 
-#include "mpvx/native.h"
 #include "mpv_talloc.h"
 
 #include "codec_tags.h"
@@ -202,14 +201,8 @@ static struct tl_root *parse_edl(bstr str, struct mp_log *log)
                 name = bstr0(nparam < 3 ? names[nparam] : "-");
             }
             if (bstr_eatstart0(&str, "%")) {
-#if HAVE_MPVX
-                size_t skip = 0;
-                int len = mpvx_edl_len(str.start, str.len, &skip);
-                str = bstr_cut(str, skip);
-#else
                 int len = bstrtoll(str, &str, 0);
-#endif
-                if (len < 0 || !bstr_startswith0(str, "%") || (len > str.len - 1))
+                if (!bstr_startswith0(str, "%") || (len > str.len - 1))
                     goto error;
                 val = bstr_splice(str, 1, len + 1);
                 str = bstr_cut(str, len + 1);
@@ -311,7 +304,7 @@ static struct tl_root *parse_edl(bstr str, struct mp_log *log)
             struct tl_part p = { .length = -1 };
             p.filename = get_param0(&ctx, tl, "file");
             if (!p.filename || !p.filename[0]) {
-                mp_err(log, "Missing filename in segment.\n");
+                mp_err(log, "Missing filename in segment.'\n");
                 goto error;
             }
             p.offset_set = get_param_time(&ctx, "start", &p.offset);
@@ -347,7 +340,7 @@ static struct tl_root *parse_edl(bstr str, struct mp_log *log)
 #endif
     for (int n = 0; n < root->num_pars; n++) {
         if (root->pars[n]->num_parts < 1) {
-            mp_err(log, "EDL specifies no segments.\n");
+            mp_err(log, "EDL specifies no segments.'\n");
             goto error;
         }
 #ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION

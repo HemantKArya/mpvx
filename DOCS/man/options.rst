@@ -863,8 +863,8 @@ Program Behavior
 
 ``--idle=<no|yes|once>``
     Makes mpv wait idly instead of quitting when there is no file to play.
-    Default: ``no``. In pseudo-gui mode (see PSEUDO GUI MODE), this defaults to
-    ``yes``.
+    Mostly useful in input mode, where mpv can be controlled through input
+    commands. (Default: ``no``)
 
     ``once`` will only idle at start and let the player close once the
     first playlist has finished playing back.
@@ -1960,7 +1960,7 @@ Video
     This can speed up video upload, and may help with large resolutions or
     slow hardware. This works only with the following VOs:
 
-        - ``gpu-next``, ``gpu``: requires at least OpenGL 4.4 or Vulkan.
+        - ``gpu``: requires at least OpenGL 4.4 or Vulkan.
         - ``libmpv``: The libmpv render API has optional support.
 
     The ``auto`` option will try to guess whether DR can improve performance
@@ -3440,8 +3440,8 @@ Window
     ignored and does nothing if ``--fs-screen`` is explicitly set.
 
 ``--keep-open=<yes|no|always>``
-    Do not unload the current file when playing or seeking beyond the end of the
-    file, and there is no next file to be played (and ``--loop`` is not used).
+    Do not terminate when playing or seeking beyond the end of the file, and
+    there is no next file to be played (and ``--loop`` is not used).
     Instead, pause the player. When trying to seek beyond end of the file, the
     player will attempt to seek to the last frame.
 
@@ -3450,10 +3450,10 @@ Window
 
     The following arguments can be given:
 
-    :no:        If the current file ends, go to the next file or unload the
-                current file. (Default.)
-    :yes:       Don't unload file if the current file is the last playlist
-                entry. Equivalent to ``--keep-open`` without arguments.
+    :no:        If the current file ends, go to the next file or terminate.
+                (Default.)
+    :yes:       Don't terminate if the current file is the last playlist entry.
+                Equivalent to ``--keep-open`` without arguments.
     :always:    Like ``yes``, but also applies to files before the last playlist
                 entry. This means playback will never automatically advance to
                 the next file.
@@ -3466,9 +3466,6 @@ Window
 
         Also, if errors or unusual circumstances happen, the player can quit
         anyway.
-
-        Whether the player enters idle mode or quits when the current file is
-        unloaded is controlled by ``--idle``.
 
     ``yes`` doesn't pause if there is a next file in the playlist, or the
     playlist is looped. Approximately, this will pause when the player would
@@ -4116,13 +4113,6 @@ Demuxer
 ``--demuxer=<[+]name>``
     Force demuxer type. Use a '+' before the name to force it; this will skip
     some checks. Give the demuxer name as printed by ``--demuxer=help``.
-
-``--demuxer-lavf-fast-start=<yes|no>``
-    Skip non-seekable network MPEG-TS duration scans and use 250 ms automatic
-    analysis for non-seekable network TS and for network DASH and HLS with
-    at most one program. Seekable MPEG-TS keeps the normal probe. Default no.
-    Late tracks or duration may be missing. The stream-fast profile also
-    sets two decoder threads.
 
 ``--demuxer-lavf-analyzeduration=<value>``
     Maximum length in seconds to analyze the stream properties.
@@ -5565,20 +5555,6 @@ Terminal
 
     Default: ``[-+-]``.
 
-``--term-show-tracks=<all|selected|none>``
-    Control which tracks are printed on the terminal (default: all).
-
-    :all:       print all available tracks
-    :selected:  print only selected tracks
-    :none:      do not print any tracks
-
-``--term-show-editions=<all|selected|none>``
-    Control which editions are printed on the terminal (default: all).
-
-    :all:       print all available editions
-    :selected:  print only the active edition
-    :none:      do not print any edition listings
-
 ``--term-playing-msg=<string>``
     Print out a string after starting playback. The string is expanded for
     properties, e.g. ``--term-playing-msg='file: ${filename}'`` will print the string
@@ -5872,18 +5848,6 @@ Network
     network transport when playing ``rtsp://...`` URLs. The value ``lavf``
     leaves the decision to libavformat.
 
-``--dash-adaptive=<yes|no>``
-    Experimental mpvx option for seekable network DASH VOD (default no).
-    Use only for aligned, single-angle video representations. The player
-    switches video tracks within the same codec and seeks to the playhead.
-    Audio stays selected. Manual track selection disables switching.
-    The bandwidth limit uses ``--hls-bitrate``.
-
-``--hls-adaptive=<yes|no>``
-    Experimental mpvx option for seekable network HLS VOD with multiple
-    program editions (default no). Start low and change editions according
-    to input rate and cache duration. An exact seek may briefly pause playback.
-
 ``--hls-bitrate=<no|min|max|<rate>>``
     If HLS streams are played, this option controls what streams are selected
     by default. The option allows the following parameters:
@@ -5944,26 +5908,7 @@ TLS/connection diagnostics), set ``--msg-level=curl=trace``.
     Number of times a single seekable transfer may be transparently
     re-attempted after a recoverable error (timeout, connection drop,
     HTTP/2 stream reset, ...) before the stream gives up (default: 5).
-    With mpvx, transient probe failures also use this budget. After opening,
-    non-seekable transfers need explicit live reconnect.
-
-``--curl-interface=<name>``
-    Bind curl transfers to a local interface or address. For an existing
-    Linux VPN interface use e.g. ``if!tun0``. This does not route DNS.
-
-``--curl-stall-timeout=<seconds>``
-    Abort a curl transfer averaging below one byte per second for this long
-    (0-600, default 0 disables the low-speed check).
-
-``--curl-live-reconnect=<yes|no>``
-    In mpvx, restart direct non-seekable HTTP streams of unknown length on
-    EOF or transient errors (default no). Only for endless streams that can
-    resynchronize. May replay data.
-
-``--cache-adaptive-rebuffer=<yes|no>``
-    In mpvx, increase the resume threshold on repeated playback underruns
-    within 30 seconds by 50 percent up to six seconds (default no). A higher
-    user-specified threshold is preserved.
+    Non-seekable transfers cannot be retried and ignore this option.
 
 ``--curl-connect-timeout=<seconds>``
     TCP/TLS connect timeout in seconds (default: 30, range 0-600). 0 lets
@@ -7196,16 +7141,6 @@ them.
 
     macOS and cocoa-cb only.
 
-``--cocoa-cb-renderer=<renderer>``
-    This sets the renderer used by libmpv when using cocoa-cb.
-
-    ``<renderer>`` can be one of the following:
-
-    :gpu:       The renderer of the gpu video output.
-    :gpu-next:  The renderer of the gpu-next video output (default).
-
-    macOS and cocoa-cb only.
-
 ``--macos-title-bar-appearance=<appearance>``
     Sets the appearance of the title bar (default: auto). Not all combinations
     of appearances and ``--macos-title-bar-material`` materials make sense or
@@ -8405,12 +8340,8 @@ Video Sync
                         mode, because the player doesn't have to assume anything
                         about how the display behaves. The disadvantage is that
                         it can lead to occasional frame drops or repeats. If
-                        audio is disabled, this uses the system clock. With
-                        presentation feedback, a frame is presented half a
-                        vsync before the vsync nearest its time on a display
-                        with a fixed refresh rate, and at its exact time on a
-                        display that refreshes when a frame is presented (VRR).
-                        This is the default mode.
+                        audio is disabled, this uses the system clock. This is
+                        the default mode.
     :display-resample:  Resample audio to match the video. This mode will also
                         try to adjust audio speed to compensate for other drift.
                         (This means it will play the audio at a different speed
@@ -8746,14 +8677,12 @@ Miscellaneous
 
 ``--metadata-codepage=<codepage>``
     Codepage for various input metadata (default: ``auto``). This affects how
-    file tags, chapter titles, archive entry names, etc. are interpreted. In
-    most cases, this merely evaluates to UTF-8 as non-UTF-8 codepages are
-    obscure.
+    file tags, chapter titles, etc. are interpreted. In most cases, this merely
+    evaluates to UTF-8 as non-UTF-8 codepages are obscure.
 
     See ``--sub-codepage`` option on how codepages are specified and further
     details regarding autodetection and codepage conversion. (The underlying
-    code is the same.) Archive entry names that are valid UTF-8 are never
-    recoded, even with a ``+`` prefix.
+    code is the same.)
 
     Conversion is not applied to metadata that is updated at runtime.
 
@@ -8820,7 +8749,7 @@ Miscellaneous
 
     Registers mpv as a media player on Windows. This includes adding registry
     entries to associate mpv with media files and protocols, as well as enabling
-    autoplay handlers for Blu-ray, DVD, DVD-Audio, and CD-Audio.
+    autoplay handlers for Blu-ray, DVD, and CD-Audio.
 
     Note that the registration is done in-place, so the current mpv.exe path will
     be used. If you move mpv after registering it, you can re-run this command to
@@ -8833,8 +8762,7 @@ Miscellaneous
 
     The list of the file extensions to register, can be controlled with the
     ``--video-exts``, ``--audio-exts``, ``--image-exts``, ``--playlist-exts``
-    and ``--archive-exts`` options. Disc images (``.iso``) and the ``.ifo``
-    and ``.bdmv`` files of DVD and Blu-ray folders are registered as well.
+    and ``--archive-exts`` options.
 
     By default, mpv will be registered for the current user. To register it for
     all users, run mpv as an administrator with this option. However, this is

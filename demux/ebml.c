@@ -28,7 +28,6 @@
 
 #include <libavutil/intfloat.h>
 #include <libavutil/common.h>
-#include "mpvx/native.h"
 #include "mpv_talloc.h"
 #include "ebml.h"
 #include "stream/stream.h"
@@ -83,16 +82,6 @@ uint64_t ebml_read_length(stream_t *s)
         return EBML_UINT_INVALID;
 
     uint8_t leading_zeros = 7 - mp_log2((uint8_t)byte);
-#if HAVE_MPVX
-    uint8_t data[8] = {byte};
-    for (int i = 1; i <= leading_zeros; i++) {
-        int b = stream_read_char(s);
-        if (b == STREAM_EOF)
-            return EBML_UINT_INVALID;
-        data[i] = b;
-    }
-    return mpvx_vint(data, leading_zeros + 1);
-#else
     uint64_t len = (uint8_t)byte & ((1 << (8 - leading_zeros - 1)) - 1);
     for (uint8_t i = 0; i < leading_zeros; ++i) {
         byte = stream_read_char(s);
@@ -102,7 +91,6 @@ uint64_t ebml_read_length(stream_t *s)
     }
 
     return len;
-#endif
 }
 
 /*

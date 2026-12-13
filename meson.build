@@ -269,8 +269,6 @@ sources = files(
     'video/out/placebo/utils.c',
     'video/out/vo_gpu_next.c',
     'video/out/gpu_next/context.c',
-    'video/out/gpu_next/libmpv_gpu_next.c',
-    'video/out/gpu_next/video.c',
 
     ## osdep
     'osdep/io.c',
@@ -402,7 +400,6 @@ if not features['win32-threads']
                                          'pthread_condattr_setclock',
                                          args: '-D_GNU_SOURCE',
                                          dependencies: pthreads)}
-    features += {'pr-set-timerslack': cc.has_header_symbol('sys/prctl.h', 'PR_SET_TIMERSLACK')}
     dependencies += pthreads
 endif
 
@@ -456,8 +453,6 @@ if posix
                      'osdep/poll_wrapper.c',
                      'osdep/terminal-unix.c',
                      'sub/filter_regex.c')
-elif get_option('mpvx')
-    sources += files('sub/filter_regex.c')
 endif
 
 if posix and not features['cocoa']
@@ -533,14 +528,14 @@ if features['win32-desktop']
                           cc.find_library('dwmapi'),
                           cc.find_library('gdi32'),
                           cc.find_library('imm32'),
+                          cc.find_library('ntdll'),
                           cc.find_library('ole32'),
                           cc.find_library('pathcch'),
                           cc.find_library('shcore'),
                           cc.find_library('user32'),
                           cc.find_library('uuid'),
                           cc.find_library('uxtheme'),
-                          cc.find_library('version'),
-                          cc.find_library('winmm')]
+                          cc.find_library('version')]
     dependencies += win32_desktop_libs
     path_source = files('osdep/path-win.c')
     if not get_option('fuzzers')
@@ -1024,7 +1019,7 @@ gbm_opt = get_option('gbm').require(
     features['drm'],
     error_message: 'drm was not found!'
 )
-gbm = dependency('gbm', version: '>= 21.3.0', required: gbm_opt)
+gbm = dependency('gbm', version: '>= 17.1.0', required: gbm_opt)
 features += {'gbm': gbm.found()}
 if features['gbm']
     dependencies += gbm
@@ -1655,7 +1650,6 @@ if features['cocoa'] and features['swift']
                            'osdep/mac/event_helper.swift',
                            'osdep/mac/input_helper.swift',
                            'osdep/mac/log_helper.swift',
-                           'osdep/mac/menu.swift',
                            'osdep/mac/menu_bar.swift',
                            'osdep/mac/option_helper.swift',
                            'osdep/mac/precise_timer.swift',
@@ -1664,7 +1658,6 @@ if features['cocoa'] and features['swift']
                            'osdep/mac/swift_extensions.swift',
                            'osdep/mac/type_helper.swift',
                            'video/out/mac/common.swift',
-                           'video/out/mac/menu_context.swift',
                            'video/out/mac/title_bar.swift',
                            'video/out/mac/view.swift',
                            'video/out/mac/window.swift')
@@ -1792,7 +1785,7 @@ endif
 
 features += {'mpvx': get_option('mpvx')}
 if features['mpvx']
-    assert(features['libcurl'], 'mpvx requires libcurl')
+    assert(features['libcurl'], 'MPVX requires libcurl')
     target = get_option('mpvx-target')
     assert(not meson.is_cross_build() or target != '', 'set mpvx-target for cross builds')
     wg = custom_target('mpvx-wireguard', output: 'libmpvxwg.a',
@@ -1803,27 +1796,15 @@ if features['mpvx']
         # The iOS SDK combines it with libmpv using Apple's libtool.
         install: get_option('libmpv') and get_option('default_library') != 'shared',
         install_dir: get_option('libdir'))
-    native = custom_target('mpvx-native', output: 'libmpvx_native.a',
-        input: files('mpvx/rust/build.py', 'mpvx/rust/Cargo.toml', 'mpvx/rust/Cargo.lock',
-                     'mpvx/rust/lib.rs', 'mpvx/rust/dsp.rs'),
-        command: [python, files('mpvx/rust/build.py'), find_program('cargo', native: true),
-                  target, '@OUTPUT@'], build_by_default: true,
-        install: get_option('libmpv') and get_option('default_library') != 'shared',
-        install_dir: get_option('libdir'))
-    dependencies += declare_dependency(link_with: [wg, native])
+    dependencies += declare_dependency(link_with: wg)
     if host_machine.system() == 'windows'
-        foreach lib : ['ws2_32', 'winmm', 'ntdll', 'bcrypt', 'iphlpapi', 'userenv', 'advapi32', 'synchronization']
+        foreach lib : ['ws2_32', 'winmm', 'ntdll', 'bcrypt', 'iphlpapi', 'userenv', 'advapi32']
             dependencies += cc.find_library(lib)
         endforeach
     elif darwin
         dependencies += dependency('appleframeworks', modules: ['Security', 'CoreFoundation'])
     endif
-    rust_args = target == '' ? [] : ['--target', target]
     sources += files('mpvx/preview.c')
-    sources += custom_target('mpvx-policy', input: 'mpvx/policy.rs', output: 'mpvx-policy.o',
-        command: [find_program('rustc', native: true), '--edition=2021', '--crate-type=lib',
-                  '--emit=obj', '-O', '-Cpanic=abort', '-Crelocation-model=pic',
-                  rust_args, '@INPUT@', '-o', '@OUTPUT@'])
 endif
 
 # Set config.h
@@ -1892,8 +1873,6 @@ client_api_version = major + '.' + minor + '.0'
 
 libmpv = library('mpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
                  include_directories: incdir_public,
-                 # The embedded Go runtime owns threads beyond the last mpv handle.
-                 # Do not unmap their code when an application calls dlclose.
                  link_args: cc.get_supported_link_arguments(['-Wl,-Bsymbolic']) +
                      (features['mpvx'] and host_machine.system() == 'linux' ? ['-Wl,-z,nodelete'] : []),
                  version: client_api_version, install: get_option('libmpv'),

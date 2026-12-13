@@ -34,8 +34,6 @@ struct mp_preview_budget {
 struct mpv_global;
 struct demuxer;
 
-void mp_curl_stats(struct mpv_global *global, char *buf, size_t size);
-
 // Initialize libcurl state, must be called before stream_curl is used.
 void mp_curl_global_init(struct mpv_global *global);
 

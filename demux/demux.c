@@ -3964,6 +3964,7 @@ static struct demux_cached_range *find_cache_seek_range(struct demux_internal *i
     return res;
 }
 
+#if HAVE_MPVX
 // Snapshot one keyframe without advancing a reader or performing disk I/O
 // while the playback core is locked.
 struct demux_packet *demux_preview_keyframe(struct sh_stream *sh, double pts)
@@ -3988,6 +3989,8 @@ struct demux_packet *demux_preview_keyframe(struct sh_stream *sh, double pts)
     mp_mutex_unlock(&in->lock);
     return copy;
 }
+
+#endif
 
 // Adjust the seek target to the found video key frames. Otherwise the
 // video will undershoot the seek target, while audio will be closer to it.

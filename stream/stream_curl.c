@@ -34,8 +34,6 @@
 #include "stream_curl.h"
 
 #include "common/common.h"
-#include "config.h"
-#include "mpvx/policy.h"
 #include "common/global.h"
 #include "common/msg.h"
 #include "cookies.h"
@@ -52,7 +50,6 @@
 #include "options/path.h"
 #include "osdep/threads.h"
 #include "osdep/timer.h"
-#include "mpvx/spool.h"
 
 enum curl_proto {
     MP_CURL_PROTO_HTTP,
@@ -81,15 +78,11 @@ struct curl_open_args {
 };
 
 struct curl_opts {
-    char *bind_interface;
-    int stall_timeout;
-    bool live_reconnect;
     bool enabled;
     int http_version;
     int max_redirects;
     int max_retries;
     double connect_timeout;
-    int64_t spool_size;
     int64_t buffer_size;
     int64_t max_request_size;
 };
@@ -107,12 +100,6 @@ struct curl_opts {
 #define OPT_BASE_STRUCT struct curl_opts
 const struct m_sub_options curl_conf = {
     .opts = (const struct m_option[]) {
-        {"interface", OPT_STRING(bind_interface)},
-        {"stall-timeout", OPT_INT(stall_timeout), M_RANGE(0, 600)},
-#if HAVE_MPVX
-        {"spool-size", OPT_BYTE_SIZE(spool_size), M_RANGE(0, 1024 * 1024 * 1024)},
-        {"live-reconnect", OPT_BOOL(live_reconnect)},
-#endif
         {"enabled", OPT_BOOL(enabled)},
         {"http-version", OPT_CHOICE(http_version,
             {"auto", CURL_HTTP_VERSION_NONE},
@@ -161,10 +148,6 @@ struct curl_ctx {
     mp_thread thread;
     struct mp_dispatch_queue *dispatch;
     CURLM *multi;
-    atomic_uint open_streams;
-    atomic_uint retries;
-    atomic_int http_version;
-    struct priv *pending; // curl thread only
     bool exit;
 
     // Set when libcurl cannot be used anymore.
@@ -192,8 +175,6 @@ struct priv {
     bool seekable;
     int64_t content_size; // -1 if unknown
     int64_t start_offset; // requested initial byte offset, immutable after open
-    char *mime_type;
-    char *effective_url;
     char *server_filename; // from Content-Disposition, NULL if absent
 
     // Producer state. Only touched by the curl thread.
@@ -201,10 +182,6 @@ struct priv {
     uint64_t request_received; // bytes received in the current request
     uint64_t request_end;      // exclusive byte cap (0 = unbounded)
     int retry_count;           // consecutive failed attempts at request_start
-    int64_t request_started;   // monotonic time of the current transfer
-    struct priv *next_retry;
-    int64_t retry_at;
-    bool transient;
     bool active;               // handle is currently active in the multi
     bool finished;             // current request has reached EOF
     int64_t reply_end;         // inclusive end of the reply's byte range, -1 if none
@@ -219,12 +196,10 @@ struct priv {
     mp_cond cond;
     uint8_t *buffer;
     size_t buffer_size;
-    size_t head, tail, count, history;
-    struct mpvx_spool *spool;
-    int64_t ring_pos; // reader-owned absolute position of head
+    size_t head, tail, count;
+    bool discard_paused;
     bool paused;         // write callback paused due to a full buffer
     bool stream_eof;     // producer has delivered all data
-    bool discard_paused;
     bool stream_error;   // unrecoverable error
     atomic_bool aborted; // canceled by user (mp_cancel)
     struct mp_icy *icy;  // ICY metadata state, dormant until Icy-MetaInt seen
@@ -251,35 +226,6 @@ struct cmd {
 static void start_request(struct priv *p);
 static void on_done(struct priv *p, CURLcode code);
 
-static void cancel_retry(struct priv *p)
-{
-    struct priv **link = &p->ctx->pending;
-    while (*link && *link != p)
-        link = &(*link)->next_retry;
-    if (*link)
-        *link = p->next_retry;
-    p->next_retry = NULL;
-}
-
-static int run_retries(struct curl_ctx *ctx)
-{
-    int wait = 1000;
-    int64_t now = mp_time_ns();
-    for (struct priv **link = &ctx->pending; *link;) {
-        struct priv *p = *link;
-        if (p->retry_at > now) {
-            wait = MPMIN(wait, (p->retry_at - now + 999999) / 1000000);
-            link = &p->next_retry;
-        } else {
-            *link = p->next_retry;
-            p->next_retry = NULL;
-            if (!atomic_load(&p->aborted))
-                start_request(p);
-        }
-    }
-    return wait;
-}
-
 static void run_cmd(void *arg)
 {
     struct cmd *c = arg;
@@ -290,7 +236,6 @@ static void run_cmd(void *arg)
         start_request(c->p);
         break;
     case CMD_REMOVE:
-        cancel_retry(c->p);
         if (c->p->active) {
             MP_TRACE(c->p, "removing curl handle\n");
             curl_multi_remove_handle(ctx->multi, c->p->curl);
@@ -307,10 +252,7 @@ static void run_cmd(void *arg)
         curl_easy_pause(c->p->curl, CURLPAUSE_CONT);
         break;
     case CMD_SEEK:
-        cancel_retry(c->p);
-        // A reused easy handle can retain its receive pause across removal.
-        // Unpausing may synchronously replay the old write callback.
-        if (c->p->active && c->p->paused) {
+        if (c->p->budget && c->p->active && c->p->paused) {
             c->p->discard_paused = true;
             curl_easy_pause(c->p->curl, CURLPAUSE_CONT);
             c->p->discard_paused = false;
@@ -322,7 +264,7 @@ static void run_cmd(void *arg)
         }
         mp_mutex_lock(&c->p->mtx);
         if (c->drop)
-            c->p->head = c->p->tail = c->p->count = c->p->history = 0;
+            c->p->head = c->p->tail = c->p->count = 0;
         c->p->paused = false;
         c->p->stream_eof = false;
         c->p->stream_error = false;
@@ -431,15 +373,12 @@ static MP_THREAD_VOID curl_thread(void *arg)
             struct priv *p = NULL;
             curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &p);
             mp_assert(p);
-            // libcurl invalidates msg on removal.
-            CURLcode result = msg->data.result;
             curl_multi_remove_handle(ctx->multi, msg->easy_handle);
             p->active = false;
-            on_done(p, result);
+            on_done(p, msg->data.result);
         }
 
-        int wait = run_retries(ctx);
-        curl_multi_poll(ctx->multi, NULL, 0, wait, NULL);
+        curl_multi_poll(ctx->multi, NULL, 0, 1000, NULL);
     }
 
     if (ctx->multi) {
@@ -466,15 +405,6 @@ void mp_curl_global_init(struct mpv_global *global)
     mp_require(!mp_thread_create(&ctx->thread, curl_thread, ctx));
 }
 
-void mp_curl_stats(struct mpv_global *global, char *buf, size_t size)
-{
-    struct curl_ctx *ctx = global->curl;
-    snprintf(buf, size, "{\"active\":%s,\"http-version\":%d,\"retries\":%u}",
-             ctx && atomic_load(&ctx->open_streams) ? "true" : "false",
-             ctx ? atomic_load(&ctx->http_version) : 0,
-             ctx ? atomic_load(&ctx->retries) : 0);
-}
-
 // Curl callbacks
 
 static bool is_http_success(long resp)
@@ -492,8 +422,6 @@ static void ring_write(void *ctx, const char *data, size_t len)
     memcpy(p->buffer, data + tail_chunk, len - tail_chunk);
     p->tail = (p->tail + len) % p->buffer_size;
     p->count += len;
-    // Consumed bytes remain usable until the producer overwrites them.
-    p->history = MPMIN(p->history, p->buffer_size - p->count);
 }
 
 // Called per chunk of body data.
@@ -501,7 +429,6 @@ static size_t write_callback(char *ptr, size_t size, size_t nmemb, void *userdat
 {
     struct priv *p = userdata;
     size_t bytes = size * nmemb;
-
     if (p->discard_paused)
         return bytes;
 
@@ -584,24 +511,6 @@ static void parse_content_range(CURL *c, int64_t *out_start, int64_t *out_end,
 
 static void finalize_probe(struct priv *p)
 {
-    // Snapshot handle-owned strings on the curl thread before waking the reader.
-    if (p->stream_ok) {
-        char *type = NULL, *url = NULL;
-        long version = 0;
-        curl_easy_getinfo(p->curl, CURLINFO_CONTENT_TYPE, &type);
-        curl_easy_getinfo(p->curl, CURLINFO_EFFECTIVE_URL, &url);
-        curl_easy_getinfo(p->curl, CURLINFO_HTTP_VERSION, &version);
-        bstr mime = bstr_strip(bstr_split(bstr0(type), ";", NULL));
-        if (mime.len)
-            p->mime_type = bstrto0(p, mime);
-        p->effective_url = talloc_strdup(p, url);
-        int wire = version == CURL_HTTP_VERSION_1_0 ? 10 :
-                   version == CURL_HTTP_VERSION_1_1 ? 11 :
-                   version == CURL_HTTP_VERSION_2_0 ? 20 :
-                   version == CURL_HTTP_VERSION_3 ? 30 : 0;
-        atomic_store(&p->ctx->http_version, wire);
-        atomic_fetch_add(&p->ctx->open_streams, 1);
-    }
     if (mp_msg_test(p->log, MSGL_DEBUG)) {
         long resp = 0;
         char *ctype = NULL;
@@ -674,13 +583,6 @@ static void on_http_header(struct priv *p, struct bstr line)
     if (resp < 200 || (resp >= 300 && resp < 400))
         return;
 
-#if HAVE_MPVX
-    if ((resp == 408 || resp == 429 || resp == 500 || resp == 502 ||
-         resp == 503 || resp == 504) && p->retry_count < p->opts->max_retries) {
-        p->transient = p->reply_rejected = true;
-        return;
-    }
-#endif
     int64_t range_start, range_end, range_total;
     parse_content_range(p->curl, &range_start, &range_end, &range_total);
     p->reply_end = resp == 206 ? range_end : -1;
@@ -725,9 +627,7 @@ static void on_http_header(struct priv *p, struct bstr line)
     p->seekable = !compressed && !mp_icy_active(p->icy) &&
                   (resp == 206 || accept_ranges);
 
-    // A linear HTTP file can have a known size even without byte ranges.
-    // Retain it so live reconnect cannot replay the completed file.
-    if (!compressed && !mp_icy_active(p->icy)) {
+    if (p->seekable) {
         // Content-Range carries the full size on a partial response. On any
         // non-206 success code use Content-Length.
         int64_t total = range_total;
@@ -912,7 +812,6 @@ static void start_request(struct priv *p)
 
     p->request_received = 0;
     p->reply_end = -1;
-    p->transient = false;
     p->reply_rejected = false;
     CURLMcode mres = curl_multi_add_handle(p->ctx->multi, p->curl);
     if (mres != CURLM_OK) {
@@ -921,7 +820,6 @@ static void start_request(struct priv *p)
         return;
     }
     p->active = true;
-    p->request_started = mp_time_ns();
 }
 
 static void log_curl_error(struct priv *p, const char *what, CURLcode code)
@@ -942,37 +840,6 @@ static void on_done(struct priv *p, CURLcode code)
 {
     bool aborted = atomic_load_explicit(&p->aborted, memory_order_relaxed);
 
-#if HAVE_MPVX
-    // Live restart is opt-in for self-synchronizing, endless transport streams.
-    bool live = p->opts->live_reconnect && p->probed && p->stream_ok &&
-                !p->seekable && p->content_size < 0 && !p->start_offset &&
-                !p->request_end && p->scheme->proto == MP_CURL_PROTO_HTTP;
-    bool retry = p->transient || (!p->reply_rejected &&
-                 (is_recoverable_error(code) || (live && code == CURLE_OK)));
-    if (!aborted && retry && (!p->probed || p->seekable || live)) {
-        int64_t now = mp_time_ns();
-        // A short live response can replay the same bytes. Replenish its
-        // retry budget only after a transfer that stayed open for a while.
-        if (p->request_received >= 65536 &&
-            (!live || now - p->request_started >= MP_TIME_S_TO_NS(30)))
-            p->retry_count = 0;
-        curl_off_t after = 0;
-        curl_easy_getinfo(p->curl, CURLINFO_RETRY_AFTER, &after);
-        uint32_t delay = mpvx_delay_ms(p->retry_count, now, after);
-        if (delay && p->retry_count < p->opts->max_retries) {
-            p->request_start = live ? 0 : p->request_start + p->request_received;
-            p->request_received = 0;
-            p->retry_count++;
-            atomic_fetch_add(&p->ctx->retries, 1);
-            p->retry_at = now + delay * 1000000LL;
-            p->next_retry = p->ctx->pending;
-            p->ctx->pending = p;
-            MP_WARN(p, "Retry %d in %u ms at byte %" PRIu64 "\n",
-                    p->retry_count, delay, p->request_start);
-            return;
-        }
-    }
-#endif
     if (!p->probed) {
         // Connection died before any headers arrived.
         if (code != CURLE_OK && !aborted)
@@ -1034,7 +901,6 @@ static void on_done(struct priv *p, CURLcode code)
         return;
     }
 
-#if !HAVE_MPVX
     // Try to recover if the stream is seekable and the failure looks
     // recoverable.
     bool recoverable = !aborted && p->seekable &&
@@ -1048,7 +914,6 @@ static void on_done(struct priv *p, CURLcode code)
         return;
     }
 
-#endif
     if (!aborted)
         log_curl_error(p, "transfer failed", code);
 
@@ -1129,21 +994,10 @@ static bool setup_curl(struct priv *p)
     SETOPT(CURLOPT_ACCEPT_ENCODING, identity ? "identity" : "");
     SETOPT(CURLOPT_FOLLOWLOCATION, 1L);
     SETOPT(CURLOPT_MAXREDIRS, (long)p->opts->max_redirects);
-    long version = p->opts->http_version;
-    bool proxy = p->global->wireguard_route ||
-                 (p->net_opts->http_proxy && p->net_opts->http_proxy[0]);
-    if (version == CURL_HTTP_VERSION_3 && (proxy || !(info->features & CURL_VERSION_HTTP3)))
-        version = CURL_HTTP_VERSION_NONE;
-    SETOPT(CURLOPT_HTTP_VERSION, version);
+    SETOPT(CURLOPT_HTTP_VERSION, (long)p->opts->http_version);
     if (info->features & CURL_VERSION_HSTS)
         SETOPT(CURLOPT_HSTS_CTRL, (long)CURLHSTS_ENABLE);
     SETOPT(CURLOPT_TCP_KEEPALIVE, 1L);
-    if (p->opts->bind_interface && p->opts->bind_interface[0])
-        SETOPT(CURLOPT_INTERFACE, p->opts->bind_interface);
-    if (p->opts->stall_timeout) {
-        SETOPT(CURLOPT_LOW_SPEED_LIMIT, 1L);
-        SETOPT(CURLOPT_LOW_SPEED_TIME, (long)p->opts->stall_timeout);
-    }
     SETOPT(CURLOPT_CONNECTTIMEOUT_MS, (long)(p->opts->connect_timeout * 1000));
 
     if (p->net_opts->useragent && p->net_opts->useragent[0])
@@ -1153,9 +1007,6 @@ static bool setup_curl(struct priv *p)
         SETOPT(CURLOPT_NOPROXY, "");
     } else if (p->net_opts->http_proxy && p->net_opts->http_proxy[0]) {
         SETOPT(CURLOPT_PROXY, p->net_opts->http_proxy);
-        // An explicit tunnel must take precedence over ambient NO_PROXY.
-        if (!strncmp(p->net_opts->http_proxy, "socks5h://", 10))
-            SETOPT(CURLOPT_NOPROXY, "");
     }
 
     if (info->features & CURL_VERSION_SSL)
@@ -1210,21 +1061,12 @@ static bool setup_curl(struct priv *p)
 
 // stream_curl implementation
 
-static int curl_seek(struct stream *s, int64_t pos);
-
 static int curl_fill_buffer(struct stream *s, void *buffer, int max_len)
 {
     struct priv *p = s->priv;
     if (max_len <= 0)
         return 0;
 
-    if (p->spool && p->ring_pos != s->pos) {
-        int n = spool_load(p->spool, s->pos, buffer, max_len);
-        if (n)
-            return n;
-        // CRC failure or end of a cached run. Rejoin the ring or issue Range.
-        curl_seek(s, s->pos);
-    }
     mp_mutex_lock(&p->mtx);
 
     while (p->count == 0 && !p->stream_eof && !p->stream_error &&
@@ -1240,7 +1082,6 @@ static int curl_fill_buffer(struct stream *s, void *buffer, int max_len)
         memcpy((char *)buffer + head_chunk, p->buffer, copy - head_chunk);
         p->head = (p->head + copy) % p->buffer_size;
         p->count -= copy;
-        p->history += copy;
     }
 
     bool unpause = p->paused && !p->stream_eof && !p->stream_error &&
@@ -1251,9 +1092,6 @@ static int curl_fill_buffer(struct stream *s, void *buffer, int max_len)
     if (unpause)
         cmd_async(p, CMD_UNPAUSE);
 
-    if (p->spool)
-        spool_store(p->spool, s->pos, buffer, copy);
-    p->ring_pos += copy;
     return copy;
 }
 
@@ -1262,25 +1100,6 @@ static int curl_seek(struct stream *s, int64_t pos)
     struct priv *p = s->priv;
     if (pos < 0)
         return 0;
-    int64_t delta = pos - p->ring_pos;
-    mp_mutex_lock(&p->mtx);
-    if (!p->stream_error && delta >= -(int64_t)p->history &&
-        delta <= (int64_t)p->count) {
-        p->head = (p->head + p->buffer_size + delta) % p->buffer_size;
-        p->ring_pos = pos;
-        p->history += delta;
-        p->count -= delta;
-        bool resume = delta > 0 && p->paused && !p->stream_eof &&
-                      p->buffer_size - p->count >= p->buffer_size / 2;
-        mp_mutex_unlock(&p->mtx);
-        if (resume)
-            cmd_async(p, CMD_UNPAUSE);
-        return 1;
-    }
-    mp_mutex_unlock(&p->mtx);
-    if (spool_has(p->spool, pos))
-        return 1;
-    p->ring_pos = pos;
     cmd_sync(p, CMD_SEEK, pos, true);
     return 1;
 }
@@ -1320,8 +1139,6 @@ static void priv_destructor(void *ptr)
         cmd_sync(p, CMD_REMOVE, 0, false);
         curl_easy_cleanup(p->curl);
     }
-    if (p->stream_ok)
-        atomic_fetch_sub(&p->ctx->open_streams, 1);
     if (p->headers)
         curl_slist_free_all(p->headers);
     mp_mutex_destroy(&p->mtx);
@@ -1376,7 +1193,6 @@ static int curl_open(stream_t *s, const struct stream_open_args *args)
         p->budget = ((const struct curl_open_args *)args->special_arg)->budget;
     if (p->budget) {
         p->opts->max_retries = 0;
-        p->opts->spool_size = 0;
         p->opts->buffer_size = 128 * 1024;
         p->opts->max_request_size = 0;
     }
@@ -1385,7 +1201,6 @@ static int curl_open(stream_t *s, const struct stream_open_args *args)
     p->icy = mp_icy_new(p);
 
     if (args->special_arg) {
-        p->opts->live_reconnect = false; // Never restart a nested segment.
         const struct curl_open_args *oa = args->special_arg;
         if (oa->offset > 0) {
             p->start_offset = oa->offset;
@@ -1423,9 +1238,16 @@ static int curl_open(stream_t *s, const struct stream_open_args *args)
     if (!p->stream_ok || atomic_load(&p->aborted))
         return STREAM_ERROR;
 
-    s->mime_type = talloc_strdup(s, p->mime_type);
+    char *content_type = NULL;
+    curl_easy_getinfo(p->curl, CURLINFO_CONTENT_TYPE, &content_type);
+    bstr mime = bstr_strip(bstr_split(bstr0(content_type), ";", NULL));
+    if (mime.len)
+        s->mime_type = bstrto0(s, mime);
     s->server_filename = talloc_strdup(s, p->server_filename);
-    s->effective_url = talloc_strdup(s, p->effective_url);
+
+    const char *effective_url = NULL;
+    curl_easy_getinfo(p->curl, CURLINFO_EFFECTIVE_URL, &effective_url);
+    s->effective_url = talloc_strdup(s, effective_url);
 
     s->seekable = p->seekable;
     s->is_network = true;
@@ -1436,13 +1258,7 @@ static int curl_open(stream_t *s, const struct stream_open_args *args)
     s->get_size = curl_get_size;
     s->control = curl_control;
     s->close = curl_close;
-    p->ring_pos = s->pos = p->start_offset;
-    if (s->seekable && p->scheme->proto == MP_CURL_PROTO_HTTP &&
-        !p->start_offset && !p->request_end && opts->spool_size >= MPVX_BLOCK) {
-        p->spool = spool_create(p, s->global, opts->spool_size);
-        if (!p->spool)
-            MP_WARN(s, "Temporary HTTP spool unavailable, using RAM only.\n");
-    }
+    s->pos = p->start_offset;
 
     return STREAM_OK;
 }
@@ -1532,15 +1348,7 @@ static int curl_avio_read(void *opaque, uint8_t *buf, int size)
 {
     struct curl_avio_cookie *c = opaque;
     int ret = stream_read_partial(c->stream, buf, size);
-    if (ret > 0)
-        return ret;
-    if (mp_cancel_test(c->cancel))
-        return AVERROR_EXIT;
-    struct priv *p = c->stream->priv;
-    mp_mutex_lock(&p->mtx);
-    bool failed = p->stream_error;
-    mp_mutex_unlock(&p->mtx);
-    return failed ? AVERROR(EIO) : AVERROR_EOF;
+    return ret > 0 ? ret : AVERROR_EOF;
 }
 
 static int64_t curl_avio_seek(void *opaque, int64_t pos, int whence)

@@ -325,16 +325,12 @@ bool track_is_visible(struct MPContext *mpctx, struct track *track)
 
 void print_track_list(struct MPContext *mpctx, const char *msg)
 {
-    if (mpctx->opts->term_show_tracks == 2)
-        return;
     if (msg)
         MP_INFO(mpctx, "%s\n", msg);
     for (int t = 0; t < STREAM_TYPE_COUNT; t++) {
         for (int n = 0; n < mpctx->num_tracks; n++) {
             struct track *track = mpctx->tracks[n];
             if (track->type != t || !track_is_visible(mpctx, track))
-                continue;
-            if (mpctx->opts->term_show_tracks == 1 && !track->selected)
                 continue;
             // Indent tracks after messages like "Tracks switched" and
             // "Playing:".
@@ -352,12 +348,8 @@ void update_demuxer_properties(struct MPContext *mpctx)
         return;
     demux_update(demuxer, get_current_time(mpctx));
     int events = demuxer->events;
-    if ((events & DEMUX_EVENT_INIT) && demuxer->num_editions > 1 &&
-        mpctx->opts->term_show_editions != 2)
-    {
+    if ((events & DEMUX_EVENT_INIT) && demuxer->num_editions > 1) {
         for (int n = 0; n < demuxer->num_editions; n++) {
-            if (mpctx->opts->term_show_editions == 1 && n != demuxer->edition)
-                continue;
             struct demux_edition *edition = &demuxer->editions[n];
             char b[128] = {0};
             if (mpctx->playlist->num_entries > 1 || mpctx->playing->playlist_path)
@@ -614,12 +606,6 @@ static bool compare_track(struct track *t1, struct track *t2, char **langs, bool
     if (t1->stream && t2->stream && opts->hls_bitrate >= 0 &&
         t1->stream->hls_bitrate != t2->stream->hls_bitrate)
     {
-        if (opts->adaptive_dash && t1->type == STREAM_VIDEO &&
-            t1->demuxer == t2->demuxer && t1->demuxer->is_network &&
-            t1->demuxer->filetype && !strcmp(t1->demuxer->filetype, "dash") &&
-            t1->demuxer->duration > 0 && t1->demuxer->seekable &&
-            !t1->demuxer->partially_seekable && t1->hls_bitrate > 0 && t2->hls_bitrate > 0)
-            return t1->hls_bitrate < t2->hls_bitrate;
         bool t1_ok = t1->stream->hls_bitrate <= opts->hls_bitrate;
         bool t2_ok = t2->stream->hls_bitrate <= opts->hls_bitrate;
         if (t1_ok != t2_ok)
@@ -2071,9 +2057,6 @@ static void play_current_file(struct MPContext *mpctx)
     MP_VERBOSE(mpctx, "Starting playback...\n");
 
     mpctx->playback_initialized = true;
-    mpctx->next_variant_check = mp_time_sec() + 1;
-    mpctx->variant_hold_until = mp_time_sec() + 4;
-    mpctx->variant_rate = 0;
     mpctx->playing->playlist_prev_attempt = false;
     mpctx->playlist->playlist_completed = false;
     mpctx->playlist->playlist_started = true;
@@ -2129,7 +2112,7 @@ static void play_current_file(struct MPContext *mpctx)
         run_playloop(mpctx);
     mpctx->in_playloop = false;
 
-    MP_VERBOSE(mpctx, "EOF code: %d\n", mpctx->stop_play);
+    MP_VERBOSE(mpctx, "EOF code: %d  \n", mpctx->stop_play);
 
 terminate_playback:
 

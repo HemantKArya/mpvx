@@ -27,7 +27,6 @@
 #include <sys/types.h>
 #include <inttypes.h>
 
-#include "mpvx/native.h"
 #include "stream/stream.h"
 #include "options/options.h"
 #include "cookies.h"
@@ -50,13 +49,12 @@ typedef struct cookie_list_type {
 static char *col_dup(void *talloc_ctx, const char *src)
 {
     int length = 0;
-    while ((unsigned char)src[length] > 31)
+    while (src[length] > 31)
         length++;
 
     return talloc_strndup(talloc_ctx, src, length);
 }
 
-#if !HAVE_MPVX
 /* Finds the start of all the columns */
 static int parse_line(char **ptr, char *cols[7])
 {
@@ -76,7 +74,6 @@ static int parse_line(char **ptr, char *cols[7])
     return 1;
 }
 
-#endif
 /* Loads a cookies.txt file into a linked list. */
 static struct cookie_list_type *load_cookies_from(void *ctx,
                                                   struct mpv_global *global,
@@ -97,14 +94,8 @@ static struct cookie_list_type *load_cookies_from(void *ctx,
 
     struct cookie_list_type *list = NULL;
     while (*ptr) {
-#if HAVE_MPVX
-        const char *cols[7] = {0};
-        ptr += mpvx_cookie(ptr, data.len - (ptr - (char *)data.start), cols);
-        if (cols[0]) {
-#else
         char *cols[7];
         if (parse_line(&ptr, cols)) {
-#endif
             struct cookie_list_type *new;
             new = talloc_zero(ctx, cookie_list_t);
             new->name = col_dup(new, cols[5]);

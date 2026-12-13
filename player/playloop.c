@@ -24,8 +24,6 @@
 #include "client.h"
 #include "command.h"
 #include "core.h"
-#include "config.h"
-#include "mpvx/policy.h"
 #include "mpv_talloc.h"
 #include "screenshot.h"
 
@@ -152,7 +150,6 @@ void update_core_idle_state(struct MPContext *mpctx)
         mpctx->playback_active = active;
 
         update_screensaver_state(mpctx);
-        mp_set_idle_power_mode(!active);
 
         mp_notify(mpctx, MP_EVENT_CORE_IDLE, NULL);
     }
@@ -274,7 +271,6 @@ void reset_playback_state(struct MPContext *mpctx)
     mpctx->ab_loop_clip = true;
     mpctx->restart_complete = false;
     mpctx->paused_for_cache = false;
-    mpctx->rebuffer_target = 0;
     mpctx->cache_buffer = 100;
     mpctx->cache_update_pts = MP_NOPTS_VALUE;
 
@@ -714,102 +710,6 @@ static void clear_underruns(struct MPContext *mpctx)
     }
 }
 
-#if HAVE_MPVX
-static int edition_rate(struct demuxer *d, int n)
-{
-    const char *s = mp_tags_get_str(d->editions[n].metadata, "variant_bitrate");
-    char *end;
-    if (!s)
-        return 0;
-    long long value = strtoll(s, &end, 10);
-    return !*end && value > 0 && value <= INT_MAX ? value : 0;
-}
-
-// HLS uses program editions. DASH exposes separate video representations.
-// Both share the same sampling window, budget and seek recovery.
-static bool adapt_variant(struct MPContext *mpctx, struct demux_reader_state *s,
-                      double now)
-{
-    struct demuxer *d = mpctx->demuxer;
-    struct MPOpts *opts = mpctx->opts;
-    bool dash = d->filetype && !strcmp(d->filetype, "dash");
-    if (dash ? !opts->adaptive_dash || d->edition_is_track_mapping
-             : !opts->adaptive_hls || !d->filetype || strcmp(d->filetype, "hls") ||
-               !d->edition_is_track_mapping || d->num_editions < 2)
-        return false;
-    struct track *video = mpctx->current_track[0][STREAM_VIDEO];
-    if (now < mpctx->next_variant_check ||
-        !mpctx->playback_initialized || !mpctx->restart_complete ||
-        opts->pause || mpctx->play_dir < 0 || !d->is_network ||
-        !video || video->sink || video->demuxer != d ||
-        opts->edition_id >= 0 || opts->hls_bitrate < 0 ||
-        opts->stream_id[0][STREAM_VIDEO] != -1 ||
-        opts->stream_id[0][STREAM_AUDIO] >= 0)
-        return false;
-
-    mpctx->next_variant_check = now + 1;
-    if (s->bytes_per_second > 0 && !s->idle) {
-        double prev = mpctx->variant_rate;
-        mpctx->variant_rate = prev ? 0.65 * prev + 0.35 * s->bytes_per_second
-                                   : s->bytes_per_second;
-    }
-    if (now < mpctx->variant_hold_until || s->eof || s->idle ||
-        !d->seekable || d->partially_seekable || d->duration <= 0 ||
-        mpctx->seek.type || mpctx->current_seek.type)
-        return false;
-    int current = dash ? video->hls_bitrate : edition_rate(d, d->edition);
-    int budget = mpvx_budget(mpctx->variant_rate, s->ts_info.duration,
-                             current, opts->playback_speed, mpctx->paused_for_cache);
-    if (!budget)
-        return false;
-    budget = MPMIN(budget, opts->hls_bitrate);
-    int best = -1, rate = 0;
-    int count = dash ? mpctx->num_tracks : d->num_editions;
-    for (int i = 0; i < count; i++) {
-        struct track *candidate = dash ? mpctx->tracks[i] : NULL;
-        int r = dash ? candidate->hls_bitrate : edition_rate(d, i);
-        if (dash && (candidate->type != STREAM_VIDEO || candidate->demuxer != d ||
-                     candidate->sink || candidate->is_external || candidate->dec_failed ||
-                     !candidate->stream || !video->stream ||
-                     !candidate->stream->codec->codec || !video->stream->codec->codec ||
-                     strcmp(candidate->stream->codec->codec, video->stream->codec->codec)))
-            continue;
-        if (r <= 0 || (rate && (rate <= budget ? r > budget || r <= rate : r >= rate)))
-            continue;
-        if (dash) {
-            best = i;
-            rate = r;
-            continue;
-        }
-        for (int n = 0; n < mpctx->num_tracks; n++) {
-            struct track *t = mpctx->tracks[n];
-            if (t->type == STREAM_VIDEO && t->demuxer == d &&
-                track_has_program(t, d->editions[i].demuxer_id)) {
-                best = i;
-                rate = r;
-                break;
-            }
-        }
-    }
-    if (best < 0 || rate == current)
-        return false;
-    double pos = get_current_time(mpctx);
-    if (pos < 0 || pos + 5 >= d->duration)
-        return false;
-    MP_INFO(mpctx, "%s adaptation %d -> %d bit/s\n", dash ? "DASH" : "HLS",
-            current, rate);
-    mpctx->variant_hold_until = now + 10;
-    if (dash)
-        mp_switch_track(mpctx, STREAM_VIDEO, mpctx->tracks[best], 0);
-    else
-        mp_apply_edition(mpctx, best);
-    // The new rendition may start at its own first segment or at the
-    // demux read-ahead position. Resume at the actual playhead.
-    queue_seek(mpctx, MPSEEK_ABSOLUTE, pos, MPSEEK_EXACT, 0);
-    return true;
-}
-#endif
-
 static void handle_update_cache(struct MPContext *mpctx)
 {
     bool force_update = false;
@@ -825,10 +725,6 @@ static void handle_update_cache(struct MPContext *mpctx)
     struct demux_reader_state s;
     demux_get_reader_state(mpctx->demuxer, &s);
 
-#if HAVE_MPVX
-    if (adapt_variant(mpctx, &s, now))
-        return;
-#endif
     mpctx->demux_underrun |= s.underrun;
 
     int cache_buffer = 100;
@@ -843,11 +739,8 @@ static void handle_update_cache(struct MPContext *mpctx)
                                      mpctx->audio_status == STATUS_READY);
     }
 
-    double target = opts->cache_pause_wait;
-    if (opts->adaptive_rebuffer && mpctx->paused_for_cache)
-        target = MPMAX(target, mpctx->rebuffer_target);
     bool is_low = use_pause_on_low_cache && !s.idle &&
-                  s.ts_info.duration < target;
+                  s.ts_info.duration < opts->cache_pause_wait;
 
     // Enter buffering state only if there actually was an underrun (or if
     // initial caching before playback restart is used).
@@ -875,13 +768,6 @@ static void handle_update_cache(struct MPContext *mpctx)
         mpctx->demux_underrun = false;
 
     if (mpctx->paused_for_cache != need_wait) {
-#if HAVE_MPVX
-        if (need_wait && opts->adaptive_rebuffer && mpctx->restart_complete) {
-            target = mpvx_rebuffer(target, mpctx->rebuffer_target,
-                                   now - mpctx->cache_stop_time);
-            mpctx->rebuffer_target = target;
-        }
-#endif
         mpctx->paused_for_cache = need_wait;
         update_internal_pause_state(mpctx);
         force_update = true;
@@ -894,7 +780,7 @@ static void handle_update_cache(struct MPContext *mpctx)
 
     if (mpctx->paused_for_cache) {
         cache_buffer =
-            100 * MPCLAMP(s.ts_info.duration / target, 0, 0.99);
+            100 * MPCLAMP(s.ts_info.duration / opts->cache_pause_wait, 0, 0.99);
         mp_set_timeout(mpctx, 0.2);
     }
 
@@ -1011,8 +897,6 @@ static void handle_vo_events(struct MPContext *mpctx)
         mp_notify(mpctx, MP_EVENT_FOCUS, NULL);
     if (events & VO_EVENT_AMBIENT_LIGHTING_CHANGED)
         mp_notify(mpctx, MP_EVENT_AMBIENT_LIGHTING_CHANGED, NULL);
-    if (events & VO_EVENT_PRESENTATION_DELAY)
-        mp_notify(mpctx, MP_EVENT_PRESENTATION_DELAY, NULL);
 }
 
 static void handle_sstep(struct MPContext *mpctx)

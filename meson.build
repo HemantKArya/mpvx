@@ -456,6 +456,8 @@ if posix
                      'osdep/poll_wrapper.c',
                      'osdep/terminal-unix.c',
                      'sub/filter_regex.c')
+elif get_option('mpvx')
+    sources += files('sub/filter_regex.c')
 endif
 
 if posix and not features['cocoa']
@@ -1793,23 +1795,31 @@ if features['mpvx']
     assert(features['libcurl'], 'mpvx requires libcurl')
     target = get_option('mpvx-target')
     assert(not meson.is_cross_build() or target != '', 'set mpvx-target for cross builds')
-    wg = custom_target('mpvx-wireguard', output: host_machine.system() == 'android' ? 'libmpvxwg.so' : 'libmpvxwg.a',
-        input: files('mpvx/tunnel/main.go', 'mpvx/tunnel/go.mod', 'mpvx/tunnel/go.sum'),
+    wg = custom_target('mpvx-wireguard', output: 'libmpvxwg.a',
+        input: files('mpvx/tunnel/build.py', 'mpvx/tunnel/main.go', 'mpvx/tunnel/go.mod', 'mpvx/tunnel/go.sum'),
         command: [python, files('mpvx/tunnel/build.py'), find_program('go', native: true),
                   target, '@OUTPUT@'], build_by_default: true,
         # Meson keeps an installed archive as a separate static link dependency.
         # The iOS SDK combines it with libmpv using Apple's libtool.
         install: get_option('libmpv') and get_option('default_library') != 'shared',
         install_dir: get_option('libdir'))
-    dependencies += declare_dependency(link_with: wg)
+    native = custom_target('mpvx-native', output: 'libmpvx_native.a',
+        input: files('mpvx/rust/build.py', 'mpvx/rust/Cargo.toml', 'mpvx/rust/Cargo.lock',
+                     'mpvx/rust/lib.rs', 'mpvx/rust/dsp.rs'),
+        command: [python, files('mpvx/rust/build.py'), find_program('cargo', native: true),
+                  target, '@OUTPUT@'], build_by_default: true,
+        install: get_option('libmpv') and get_option('default_library') != 'shared',
+        install_dir: get_option('libdir'))
+    dependencies += declare_dependency(link_with: [wg, native])
     if host_machine.system() == 'windows'
-        foreach lib : ['ws2_32', 'winmm', 'ntdll', 'bcrypt', 'iphlpapi', 'userenv']
+        foreach lib : ['ws2_32', 'winmm', 'ntdll', 'bcrypt', 'iphlpapi', 'userenv', 'advapi32', 'synchronization']
             dependencies += cc.find_library(lib)
         endforeach
     elif darwin
         dependencies += dependency('appleframeworks', modules: ['Security', 'CoreFoundation'])
     endif
     rust_args = target == '' ? [] : ['--target', target]
+    sources += files('mpvx/preview.c')
     sources += custom_target('mpvx-policy', input: 'mpvx/policy.rs', output: 'mpvx-policy.o',
         command: [find_program('rustc', native: true), '--edition=2021', '--crate-type=lib',
                   '--emit=obj', '-O', '-Cpanic=abort', '-Crelocation-model=pic',

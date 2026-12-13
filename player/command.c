@@ -7954,6 +7954,14 @@ const struct mp_cmd_def mp_cmds[] = {
         },
         .spawn_thread = true,
     },
+#if HAVE_MPVX
+    { "seek-preview-image", cmd_seek_preview_image,
+        { {"seconds", OPT_DOUBLE(v.d)} },
+        .can_abort = true,
+        .abort_on_playback_end = true,
+        .spawn_thread = true,
+    },
+#endif
     { "screenshot-raw", cmd_screenshot_raw,
         {
             {"flags", OPT_CHOICE(v.i,

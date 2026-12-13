@@ -2,10 +2,10 @@
 
 mpvx is a fork of mpv and libmpv for Prexa and other apps that embed a media
 player. It extends mpv's HTTP playback, buffering, and seek preview APIs.
-FFmpeg still handles demuxing and decoding. A small Rust module handles retry
-and rebuffer decisions inside the player.
+FFmpeg still handles demuxing and decoding. Rust handles retry and rebuffer decisions, SIMD audio correlation and
+selected parsers inside the player.
 
-[Integration and builds](mpvx/README.md) ? [Release and CI checks](mpvx/RELEASE.md) ? [Playback measurements](mpvx/results/README.md) ? [GitHub Actions](https://github.com/HemantKArya/mpvx/actions/workflows/mpvx.yml)
+[Integration and builds](mpvx/README.md) | [Release and CI checks](mpvx/RELEASE.md) | [Playback measurements](mpvx/results/README.md) | [GitHub Actions](https://github.com/HemantKArya/mpvx/actions/workflows/mpvx.yml)
 
 ## What mpvx adds
 
@@ -20,34 +20,44 @@ and rebuffer decisions inside the player.
   for supported network inputs. HLS and DASH bitrate switching is experimental
   and opt-in for compatible seekable VOD. Live adaptation and DRM are outside
   that feature's supported scope.
-- **Scrub previews.** The header-only `mpvx/preview.h` helper uses a separate
-  libmpv handle to retrieve approximate thumbnails as you scrub. It retains
-  the last image in memory.
+- **Scrub previews.** Use `seek-preview-image` on the playing handle to decode a
+  buffered keyframe or read a local or remote index. The optional `mpvx/preview.h`
+  helper retains up to eight frames. Nearby HTTP seeks reuse buffered bytes.
 - **Proxy and WireGuard.** Configure an HTTP or SOCKS proxy on the player.
   WireGuard is built into mpvx. Set `wireguard-config` before initialization
   to route curl playback through a per-player IPv4 TCP tunnel.
+- **HTTP/3 and IPTV.** Direct HTTPS can request HTTP/3 with TCP fallback
+  using `--curl-http-version=3`. Availability depends on libcurl. The IPTV
+  parser handles commas in quoted M3U channel attributes.
 
 ## Pick an artifact
 
-Download the artifact for your platform from the **mpvx builds** workflow.
+Use [GitHub Releases](https://github.com/HemantKArya/mpvx/releases) for tagged
+binaries or download `release-files` from a successful **mpvx builds** run.
+This page describes the working branch. The published v0.3.0 SDK predates
+native image previews and still uses a separate Android WireGuard library.
 Use the CLI for standalone playback and the SDK when embedding libmpv in
 Prexa or another app.
 
 | Platform | Artifact | Contents |
 | --- | --- | --- |
-| Linux x64 | `mpvx-linux-cli`, `mpvx-linux-sdk` | Executable or libmpv SDK and bundled libraries |
+| Linux x64 and ARM64 | `mpvx-linux-*` | Executable, AppImage or libmpv SDK and bundled libraries |
 | Windows x64 and ARM64 | `mpvx-<win64 or winarm64>-<gpl or lgpl>-cli` or `-sdk` | Executables or libmpv DLL, import library and headers |
-| Android API 26+ | `mpvx-<Android target triple>` | JNI libraries for arm64-v8a, armeabi-v7a, x86 or x86_64 |
+| Android API 24+ | `mpvx-<Android target triple>` | JNI libraries for arm64-v8a, armeabi-v7a, x86 or x86_64 |
 | iOS 15+ | `mpvx-ios-frameworks` | libmpvx XCFramework for arm64 devices and arm64 or x86_64 simulators |
 | macOS | `mpvx-macos-15` | Apple Silicon CLI, app bundle and SDK |
 
-Android apps must package both JNI libraries from the same ABI directory.
+Android apps package one `libmpv.so` per ABI, including WireGuard.
+Windows release SDKs include both MinGW and MSVC import libraries.
 Other supported platforms link the tunnel into the player or SDK.
+
+Release archives wrap the original CI output. See the [extraction guide](mpvx/RELEASE.md#install-a-release)
+for the exact filenames, checksums and SDK paths.
 
 ## Build or embed
 
 Build with Meson using `-Dmpvx=true -Dlibcurl=enabled`. Cross builds also
-need the matching Rust target and C toolchain. The [app embedding guide](mpvx/README.md#embed-mpvx-in-an-app)
+need Cargo, the matching Rust target and C toolchain. The [app embedding guide](mpvx/README.md#embed-mpvx-in-an-app)
 covers dependency setup, player options, preview handles and WireGuard.
 
 For a CLI playback check, run `mpv --no-config "<media URL>"` using the

@@ -17,6 +17,7 @@
 
 #include <mpv/client.h>
 
+#include "mpvx/native.h"
 #include "common/msg.h"
 #include "input/input.h"
 #include "misc/json.h"
@@ -128,6 +129,12 @@ static char *json_execute_command(struct mpv_handle *client, void *ta_parent,
     bool async = false;
     bool send_reply = true;
 
+#if HAVE_MPVX
+    if (!mpvx_json_valid(src)) {
+        rc = MPV_ERROR_INVALID_PARAMETER;
+        goto error;
+    }
+#endif
     rc = json_parse(ta_parent, &msg_node, &src, MAX_JSON_DEPTH);
     if (rc < 0) {
         mp_err(log, "malformed JSON received: '%s'\n", src);

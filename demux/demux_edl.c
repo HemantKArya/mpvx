@@ -24,6 +24,7 @@
 #include <limits.h>
 #include <math.h>
 
+#include "mpvx/native.h"
 #include "mpv_talloc.h"
 
 #include "codec_tags.h"
@@ -201,8 +202,14 @@ static struct tl_root *parse_edl(bstr str, struct mp_log *log)
                 name = bstr0(nparam < 3 ? names[nparam] : "-");
             }
             if (bstr_eatstart0(&str, "%")) {
+#if HAVE_MPVX
+                size_t skip = 0;
+                int len = mpvx_edl_len(str.start, str.len, &skip);
+                str = bstr_cut(str, skip);
+#else
                 int len = bstrtoll(str, &str, 0);
-                if (!bstr_startswith0(str, "%") || (len > str.len - 1))
+#endif
+                if (len < 0 || !bstr_startswith0(str, "%") || (len > str.len - 1))
                     goto error;
                 val = bstr_splice(str, 1, len + 1);
                 str = bstr_cut(str, len + 1);

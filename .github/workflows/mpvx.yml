@@ -15,7 +15,13 @@ permissions:
   contents: read
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, suffix: ''}
+          - {runner: ubuntu-24.04-arm, suffix: '-arm64'}
+    runs-on: ${{ matrix.runner }}
     container: ubuntu:26.04
     env:
       DEBIAN_FRONTEND: noninteractive
@@ -23,7 +29,7 @@ jobs:
     steps:
       - run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates rustc golang-go build-essential pkg-config meson ninja-build nasm python3-jinja2 libcurl4-openssl-dev libssl-dev libxml2-dev zlib1g-dev libass-dev libunibreak-dev libx11-dev libxext-dev libxrandr-dev libxss-dev libxpresent-dev libxinerama-dev libxkbcommon-dev libxfixes-dev libegl-dev libgl-dev libluajit-5.1-dev xvfb xauth libvulkan-dev libpulse-dev libasound2-dev ffmpeg
+          apt-get install -y --no-install-recommends curl squashfs-tools git ca-certificates rustc cargo openssl python3-aioquic libnghttp2-dev libnghttp3-dev golang-go build-essential pkg-config meson ninja-build nasm python3-jinja2 libcurl4-openssl-dev libssl-dev libxml2-dev zlib1g-dev libass-dev libunibreak-dev libx11-dev libxext-dev libxrandr-dev libxss-dev libxpresent-dev libxinerama-dev libxkbcommon-dev libxfixes-dev libegl-dev libgl-dev libluajit-5.1-dev xvfb xauth libvulkan-dev libpulse-dev libasound2-dev ffmpeg
       - uses: actions/checkout@v5
       - run: bash mpvx/deps.sh
       - run: |
@@ -32,6 +38,7 @@ jobs:
           bash mpvx/check.sh
           python3 mpvx/test-hls.py --dash --slowdown
           ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:rate=24 -t 6 -c:v libx264 -g 24 -movflags faststart build/wg.mp4
+          LD_LIBRARY_PATH=/opt/mpvx/lib python3 mpvx/test-http3.py
           mkdir -p build/wg-hls
           ffmpeg -loglevel error -i build/wg.mp4 -c copy -hls_time 1 -hls_playlist_type vod build/wg-hls/index.m3u8
           export MPVX_PLAYER="$PWD/build/mpv" MPVX_FIXTURE="$PWD/build/wg.mp4"
@@ -41,15 +48,19 @@ jobs:
           bash mpvx/package.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: mpvx-linux-cli
+          name: mpvx-linux${{ matrix.suffix }}-cli
           path: dist/*cli*.tar.gz
       - uses: actions/upload-artifact@v7
         with:
-          name: mpvx-linux-sdk
+          name: mpvx-linux${{ matrix.suffix }}-sdk
           path: dist/*sdk*.tar.gz
       - uses: actions/upload-artifact@v7
         with:
-          name: checksums
+          name: mpvx-linux${{ matrix.suffix }}-appimage
+          path: dist/*.AppImage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: checksums${{ matrix.suffix }}
           path: dist/SHA256SUMS
   cross-policy:
     runs-on: ubuntu-latest
@@ -60,6 +71,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           rustup target add ${{ matrix.target }}
+          cargo check --locked --manifest-path mpvx/rust/Cargo.toml --target "${{ matrix.target }}"
           rustc --target ${{ matrix.target }} --edition=2021 --crate-type=lib --emit=obj -O -Cpanic=abort -Crelocation-model=pic mpvx/policy.rs -o policy.o
   windows:
     runs-on: ubuntu-latest
@@ -176,7 +188,7 @@ jobs:
           meson compile -C build macos-bundle
           mkdir -p sdk/include/mpv
           cp include/mpv/*.h mpvx/preview.h sdk/include/mpv/
-          cp -P build/libmpv*.dylib LICENSE* Copyright sdk/
+          cp -P build/libmpv*.dylib LICENSE* Copyright mpvx/README.md mpvx/RELEASE.md sdk/
           tar czf sdk.tar.gz sdk
           tar czf cli.tar.gz -C build mpv mpv.app
       - uses: actions/upload-artifact@v7
@@ -219,20 +231,25 @@ jobs:
           path: packages
       - run: |
           mkdir release
-          shopt -s nullglob
+          sudo apt-get update -qq
+          sudo apt-get install -y llvm
+          for sdk in packages/mpvx-win{64,arm64}-{gpl,lgpl}-sdk; do
+            bash mpvx/msvc-import.sh "$sdk"
+          done
+          bash mpvx/check-packages.sh packages
           packages=(packages/mpvx-*)
-          if (( ${#packages[@]} == 0 )); then
-            echo "::error::No mpvx build artifacts were downloaded."
-            exit 1
-          fi
           for dir in "${packages[@]}"; do
+            if [[ "$dir" == *-appimage ]]; then
+              chmod +x "$dir"/*.AppImage
+            fi
             tar -czf "release/$(basename "$dir").tar.gz" -C "$dir" .
           done
           git archive --format=tar.gz --prefix=mpvx/ HEAD >release/source.tar.gz
-          cp mpvx/README.md LICENSE* Copyright release/
+          cp mpvx/README.md mpvx/RELEASE.md LICENSE* Copyright release/
+          git rev-parse HEAD > release/COMMIT
           cp -r mpvx/results release/
           cd release
-          sha256sum *.tar.gz >SHA256SUMS
+          sha256sum *.tar.gz COMMIT README.md RELEASE.md >SHA256SUMS
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
@@ -260,4 +277,4 @@ jobs:
             git push origin "$built_commit:$ref"
           fi
           gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" \
-            --generate-notes release/*.tar.gz release/SHA256SUMS
+            --generate-notes release/*.tar.gz release/{COMMIT,README.md,RELEASE.md,SHA256SUMS}

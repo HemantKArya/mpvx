@@ -166,6 +166,10 @@ cp -p build/mpv.{exe,com} etc/mpv-*.bat "$license" artifact/
 cp -p build/libmpv*.dll build/libmpv*.dll.a "$license" artifact-libmpv/
 cp -p include/mpv/*.h artifact-libmpv/include/mpv/
 cp -p mpvx/preview.h artifact-libmpv/include/mpv/
+if [[ ${MPVX_BUILD:-0} == 1 ]]; then
+    cp mpvx/README.md mpvx/RELEASE.md Copyright artifact-libmpv/
+    cp mpvx/README.md mpvx/RELEASE.md Copyright artifact/
+fi
 cp -p "$FFBUILD_PREFIX"/share/java/libbluray-*.jar artifact/
 cp -p "$FFBUILD_PREFIX"/share/java/libbluray-*.jar artifact-libmpv/
 "${FFBUILD_CROSS_PREFIX}strip" artifact/mpv.{exe,com} artifact-libmpv/libmpv*.dll

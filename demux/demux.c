@@ -3964,6 +3964,31 @@ static struct demux_cached_range *find_cache_seek_range(struct demux_internal *i
     return res;
 }
 
+// Snapshot one keyframe without advancing a reader or performing disk I/O
+// while the playback core is locked.
+struct demux_packet *demux_preview_keyframe(struct sh_stream *sh, double pts)
+{
+    struct demux_stream *ds = sh->ds;
+    struct demux_internal *in = ds->in;
+    struct demux_packet *copy = NULL;
+    mp_mutex_lock(&in->lock);
+    pts -= in->ts_offset;
+    for (int i = 0; i < in->num_ranges; i++) {
+        struct demux_queue *q = in->ranges[i]->streams[ds->index];
+        if (!q->head || q->head->pts == MP_NOPTS_VALUE ||
+            pts + 0.1 < q->head->pts || pts > q->last_ts)
+            continue;
+        struct demux_packet *dp = find_seek_target(q, pts, 0);
+        if (dp && !dp->is_cached && !dp->is_wrapped_avframe &&
+            !dp->segmented && dp->len > 0 && dp->len <= 16 * 1024 * 1024) {
+            copy = read_packet_from_cache(in, dp);
+            break;
+        }
+    }
+    mp_mutex_unlock(&in->lock);
+    return copy;
+}
+
 // Adjust the seek target to the found video key frames. Otherwise the
 // video will undershoot the seek target, while audio will be closer to it.
 // The player frontend will play the additional video without audio, so

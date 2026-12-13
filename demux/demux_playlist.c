@@ -20,6 +20,7 @@
 
 #include <libavutil/common.h>
 
+#include "mpvx/native.h"
 #include "common/common.h"
 #include "options/options.h"
 #include "options/m_config.h"
@@ -276,16 +277,26 @@ ok:
     while (line.len || !pl_eof(p)) {
         bstr line_dup = line;
         if (bstr_eatstart0(&line_dup, "#EXTINF:")) {
-            bstr duration, btitle;
-            if (bstr_split_tok(line_dup, ",", &duration, &btitle) && btitle.len) {
-                talloc_free(title);
+#if HAVE_MPVX
+            size_t offset = mpvx_extinf_title(line_dup.start, line_dup.len);
+            bstr btitle = bstr_cut(line_dup, offset);
+#else
+            bstr duration, btitle = {0};
+            bstr_split_tok(line_dup, ",", &duration, &btitle);
+#endif
+            TA_FREEP(&title);
+            if (btitle.len) {
                 title = bstrto0(NULL, btitle);
             }
         } else if (bstr_startswith0(line_dup, "#EXT-X-")) {
             // Note that this is only used for user advice. Actual HLS demuxing
             // must happen through demux_lavf.
             p->format = "hls";
+#if HAVE_MPVX
+        } else if (mpvx_playlist_uri(line_dup.start, line_dup.len)) {
+#else
         } else if (line_dup.len > 0 && !bstr_startswith0(line_dup, "#")) {
+#endif
             pl_add(p, line);
             struct playlist_entry *e = playlist_get_last(p->pl);
             e->title = talloc_steal(e, title);
@@ -360,7 +371,10 @@ static int parse_ini_thing(struct pl_parser *p, const char *header,
             value = bstr_strip(value);
             if (bstr_startswith0(value, "\"") && bstr_endswith0(value, "\""))
                 value = bstr_splice(value, 1, -1);
-            pl_add(p, value);
+#if HAVE_MPVX
+            if (mpvx_playlist_uri(value.start, value.len))
+#endif
+                pl_add(p, value);
         }
         pl_free_line(p, line);
     }

@@ -102,7 +102,16 @@ static float multi_channel_similarity_measure(
     return similarity_measure;
 }
 
-#if HAVE_VECTOR
+#if HAVE_MPVX
+#include "mpvx/native.h"
+
+static void multi_channel_dot_product(float **a, int off_a, float **b, int off_b,
+                                      int channels, int frames, float *out)
+{
+    for (int k = 0; k < channels; k++)
+        out[k] = mpvx_dot(a[k] + off_a, b[k] + off_b, frames);
+}
+#elif HAVE_VECTOR
 
 typedef float v8sf __attribute__ ((vector_size (32), aligned (1)));
 

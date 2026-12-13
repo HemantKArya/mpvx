@@ -249,6 +249,7 @@ typedef struct demuxer {
     bool fully_read;
     bool is_network; // opened directly from a network stream
     bool is_streaming; // implies a "slow" input, such as network or FUSE
+    struct mp_preview_budget *preview_budget;
     int stream_origin; // any STREAM_ORIGIN_* (set from source stream)
     bool access_references; // allow opening other files/URLs
     int depth; // demuxer depth, 0 for top-level
@@ -310,6 +311,7 @@ int demux_read_packet_async_until(struct sh_stream *sh, double min_pts,
                                   struct demux_packet **out_pkt);
 bool demux_stream_is_selected(struct sh_stream *stream);
 bool demux_stream_eof_is_lazy(struct sh_stream *stream);
+struct demux_packet *demux_preview_keyframe(struct sh_stream *sh, double pts);
 bool demux_stream_has_packets(struct sh_stream *stream);
 void demux_set_stream_wakeup_cb(struct sh_stream *sh,
                                 void (*cb)(void *ctx), void *ctx);

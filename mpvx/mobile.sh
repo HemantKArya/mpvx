@@ -23,9 +23,9 @@ case $target in
         system=android
         export PATH="${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
         host=${target/armv7/arm}
-        export CC=${target/armv7/armv7a}26-clang CXX=${target/armv7/armv7a}26-clang++
+        export CC=${target/armv7/armv7a}24-clang CXX=${target/armv7/armv7a}24-clang++
         export AR=llvm-ar RANLIB=llvm-ranlib STRIP=llvm-strip NM=llvm-nm
-        extra=(--enable-jni --enable-mediacodec --enable-mbedtls --enable-version3)
+        extra=(--enable-jni --enable-mediacodec --enable-openssl --enable-version3)
         # 32-bit FFmpeg x86 assembly has absolute relocations in shared Android builds.
         if [[ $cpu = x86 ]]; then extra+=(--disable-asm); fi
         case $target in
@@ -125,24 +125,37 @@ fi
 build_dep pl -Ddemos=false -Dvulkan=disabled -Dopengl=enabled
 fetch xml https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.2.tar.xz
 (cd xml && ./configure --host="$host" --prefix="$p" --without-python --without-iconv --disable-shared --enable-static --without-programs && make -j4 install)
-fetch tls https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.5/mbedtls-3.6.5.tar.bz2
+fetch tls https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
 if [[ $system = android ]]; then
-    tls_args=(-DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
-              -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-26)
+    export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+    case $abi in
+        arm64-v8a) ssl_target=android-arm64 ;;
+        armeabi-v7a) ssl_target=android-arm ;;
+        *) ssl_target=android-$abi ;;
+    esac
+    ssl_flags=(-D__ANDROID_API__=24)
     ca_path=--with-ca-path=/system/etc/security/cacerts
 else
-    tls_args=(-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$SDKROOT"
-              -DCMAKE_OSX_ARCHITECTURES="$iosarch" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0)
+    ssl_target=iossimulator-$iosarch-xcrun
+    if [[ $sdk == iphoneos ]]; then ssl_target=ios64-xcrun; fi
+    ssl_flags=("$min")
     ca_path=--without-ca-path
 fi
-cmake -S tls -B tls-build "${tls_args[@]}" -DCMAKE_INSTALL_PREFIX="$p" \
-    -DCMAKE_BUILD_TYPE=Release -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF
-cmake --build tls-build -j4 --target install
+(cd tls && ./Configure "$ssl_target" "${ssl_flags[@]}" --prefix="$p" --libdir=lib \
+    no-shared no-tests no-apps no-module no-legacy no-dso && make -j4 install_sw)
+fetch nghttp3 https://github.com/ngtcp2/nghttp3/releases/download/v1.19.0/nghttp3-1.19.0.tar.xz
+(cd nghttp3 && ./configure --host="$host" --prefix="$p" --disable-shared --enable-static \
+    && make -C lib -j4 install)
+fetch nghttp2 https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1.71.0.tar.xz
+(cd nghttp2 && ./configure --host="$host" --prefix="$p" --enable-lib-only \
+    --disable-shared --enable-static && make -C lib -j4 install)
 fetch curl https://curl.se/download/curl-8.18.0.tar.xz
 (cd curl && ./configure --host="$host" --prefix="$p" --disable-shared --enable-static \
-    --with-mbedtls="$p" --without-libpsl --without-brotli --without-zstd --without-libidn2 \
-    --without-nghttp2 --disable-ldap --disable-ldaps --disable-manual --without-ca-bundle \
+    --with-openssl="$p" --with-openssl-quic --with-nghttp3="$p" --without-libpsl --without-brotli --without-zstd --without-libidn2 \
+    --with-nghttp2="$p" --disable-ldap --disable-ldaps --disable-manual --without-ca-bundle \
     "$ca_path" && make -C lib -j4 install && make -C include install && cp libcurl.pc "$p/lib/pkgconfig/")
+grep -q '^#define USE_NGHTTP2 1' curl/lib/curl_config.h
+grep -q '^#define USE_OPENSSL_QUIC 1' curl/lib/curl_config.h
 fetch ff https://github.com/FFmpeg/FFmpeg/archive/22b33bc19642b4bb46470fb06dd78706c07d8eb9.tar.gz
 (cd ff && ./configure --prefix="$p" --target-os="$system" --arch="$arch" --enable-cross-compile \
     --cc="$CC" --cxx="$CXX" --ar="$AR" --nm="$NM" --strip="$STRIP" --ranlib="$RANLIB" \
@@ -186,8 +199,8 @@ if [[ $system = android ]]; then
     dest=$work/sdk/jniLibs/$abi
     mkdir -p "$dest"
     llvm-strip --strip-unneeded -o "$dest/libmpv.so" "$out/libmpv.so"
-    cp "$out/libmpvxwg.so" "$dest/"
-    llvm-readelf -d "$dest/libmpv.so" | grep -F 'Shared library: [libmpvxwg.so]'
+    llvm-nm --defined-only "$out/libmpv.so" | awk '$NF=="mpvx_wg_start" {found=1} END {exit !found}'
+    llvm-readelf -d "$dest/libmpv.so" | awk '/NEEDED.*mpvxwg/ {exit 1}'
     llvm-readelf -l "$dest"/*.so | awk '$1=="LOAD" && $NF!="0x4000" && $NF!="0x10000" {exit 1}'
 else
     meson setup "$out" "${cross[@]}" "${args[@]}" --default-library=static \
@@ -195,7 +208,7 @@ else
         -Daudiounit=enabled -Davfoundation=enabled -Dlua=luajit
     cp "$work/luajit/COPYRIGHT" "$work/sdk/LICENSE.LuaJIT"
     ninja -C "$out" -j4
-    libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$out/libmpvxwg.a" "$p"/lib/*.a
+    libtool -static -o "$work/sdk/libmpvx.a" "$out/libmpv.a" "$out/libmpvxwg.a" "$out/libmpvx_native.a" "$p"/lib/*.a
     # Check that the exported SDK contains the Go entry point and libmpv.
     xcrun nm -gU "$work/sdk/libmpvx.a" | awk '
         $NF == "_mpvx_wg_start" { tunnel = 1 }

@@ -1,29 +1,63 @@
-# mpvx release candidate
+# Build and publish mpvx
 
-Open **Actions ? mpvx builds ? Run workflow** to publish a version.
-Select the branch or tag to build and enter the exact version in
-`release_tag`, such as `v0.2.8`. On a branch, the workflow creates a
-missing tag at the commit it built. If the tag exists, it must point to that
-same commit. When you select a tag directly, leave the field blank or enter
-that same tag.
+## Prepare a candidate
 
-Pushing a tag matching `v*` or `mpvx-*` also publishes a release under that tag.
-After all required jobs pass, branch pushes and manual runs assemble the
-`release-files` artifact. Tag pushes and manual runs with a version also
-publish a GitHub Release with the platform archives, source and `SHA256SUMS`.
-Pull requests produce the individual build artifacts for testing. Use a new version for a new release. Published releases
-keep their existing assets. Verify downloaded files with
-`sha256sum -c SHA256SUMS` in the release directory.
+In GitHub Actions open **mpvx builds** and choose **Run workflow**.
+Select the branch and leave `release_tag` empty. This builds the platform
+matrix and assembles `release-files` without publishing. Pushes to main,
+master and prexa also build candidates. Pull requests run the build jobs only.
 
-| Platform | CI outputs | Verification |
-| --- | --- | --- |
-| Linux x64 | CLI and SDK | Playback, preview, network and tunnel tests |
-| Windows x64 and ARM64 | GPL and LGPL CLI and SDK | All four builds passed CI. Local playback smoke testing covered x64 GPL under Wine. |
-| Android API 26+ | JNI libraries for all four ABIs | CI cross builds and ELF alignment checks. Physical device playback remains to be verified. |
-| iOS 15+ | Device and simulator SDKs, XCFrameworks | All three targets and XCFramework assembly passed CI. Physical device playback remains to be verified. |
-| macOS | Apple Silicon CLI, app and SDK | Apple Silicon passed CI. |
+Check `COMMIT` against the intended source revision. Test the candidate on
+the target devices. This branch changes Android packaging and the preview
+helper API. Rebuild consumers that include `mpv/preview.h`. Keep v0.3.0
+SDKs separate when testing an upgrade.
 
-[CI run with successful Linux, Windows, Android, iOS and Apple Silicon builds](https://github.com/HemantKArya/mpvx/actions/runs/48999861718) ?
+## Publish
+
+Run the workflow on the tested commit with a new `release_tag` such as
+`v0.4.0`, or push a tag matching `v*` or `mpvx-*`. Selecting a tag in
+the manual workflow also publishes it. An explicit input must match the
+selected tag. A missing tag is created at the built commit. Existing tags
+must point to that commit. The workflow creates a new release and does
+not overwrite a published version.
+
+The publication run rebuilds the binaries. Use the final release checksums
+when pinning SDKs in Prexa or another app. The release includes source,
+the commit ID, integration and release guides, and SHA-256 checksums.
+If a required job fails, the release job is skipped.
+
+## Install a release
+
+Download `SHA256SUMS` and the desired archives from the same trusted release.
+With GNU coreutils run `sha256sum --ignore-missing -c SHA256SUMS` in the
+download directory and confirm each chosen archive is listed as OK. On
+Windows compare `Get-FileHash .\mpvx-win64-gpl-sdk.tar.gz` with its entry.
+Extract each outer archive into its own directory with `tar -xzf FILE`.
+For nested packages extract the listed inner file there as well.
+
+| Release archive | Where to find the runtime or SDK |
+| --- | --- |
+| `mpvx-win64-gpl-sdk.tar.gz` | Root contains `libmpv-2.dll`, MinGW import library, `mpv.lib`, `mpv.def` and `include/mpv`. Substitute `winarm64`, `lgpl` or `cli` as needed. |
+| `mpvx-linux-sdk.tar.gz` or `mpvx-linux-arm64-sdk.tar.gz` | Extract the inner SDK tarball for `sdk/lib` and `sdk/include`. Replace `sdk` with `cli` or `appimage` for standalone use. |
+| `mpvx-<Android target triple>.tar.gz` | Extract the inner tarball of the same name into a separate directory for `sdk/jniLibs/<abi>/libmpv.so`. Ship one per ABI. |
+| `mpvx-ios-frameworks.tar.gz` | Unzip `mpvx-ios.zip` to get `frameworks/libmpvx.xcframework`. |
+| `mpvx-macos-15.tar.gz` | Extract `sdk.tar.gz` or `cli.tar.gz` for Apple Silicon. |
+
+See the [embedding guide](https://github.com/HemantKArya/mpvx/blob/main/mpvx/README.md#embed-mpvx-in-an-app)
+for libmpv initialization and playback. The matching guide is also included
+as `README.md` in the release. Prexa can install the extracted `release-files`
+artifact with `tool/fetch_mpvx.py --release-dir DIR --sdk-root NEW_ROOT TARGET`.
+Set `PREXA_MPVX_SDK_ROOT` to that root before building the app.
+
+## Verification scope
+
+Linux x64 tests exercised local MP4, HLS, DASH, HTTP/3, proxy recovery and
+preview requests. Windows x64 was built and exercised through Prexa.
+The other targets require verification with the current workflow and real
+devices. Earlier releases do not establish compatibility with this revision.
+Confirm video rendering, audio, HTTPS trust, duration, scrubbing and resume
+after a network interruption on each intended platform before distribution.
+The automated null-output tests cannot detect a black GPU surface.
 
 The Windows CI build includes Lua. The smaller local x64 smoke build uses
 `mpvx/windows.sh` without Lua. Desktop SDKs may require system
@@ -41,8 +75,8 @@ and remains part of the iOS XCFramework.
 ## WireGuard artifacts
 
 Build with Go 1.26 and cgo. Linux, Windows, macOS and iOS link the
-WireGuard archive into mpvx. Android packages a required shared library
-alongside libmpv in each ABI directory. No separate download is needed.
+WireGuard archive into mpvx. Android links the Go PIC objects directly
+into libmpv.so for each ABI. No separate download is needed.
 
 ## Mobile
 
@@ -59,9 +93,9 @@ includes AudioUnit and AVFoundation audio. Set `ao=avfoundation` to select
 the sample buffer renderer. Lua scripts run through LuaJIT in interpreter
 mode on iOS. Supply a CA file to curl
 on iOS. Validate CA handling on Android. Android archives include the JNI
-libraries under sdk/jniLibs. Include both libraries for each selected ABI.
+libraries under sdk/jniLibs. Include libmpv.so for each selected ABI.
 
-## Verification
+## Reproduce playback checks
 
 Run `bash mpvx/check.sh` in the Linux build environment. Also run
 `python3 mpvx/test-hls.py --dash --slowdown` to exercise a bandwidth drop.
@@ -86,7 +120,7 @@ NASA playlist returned 404 for the child playlists. The public feeds may
 change. This checks demux and decode with null outputs. It cannot detect a
 black GPU surface or prove continuity during a real network outage.
 
-## Duration and seeking
+## Historical duration and seeking checks
 
 Twelve external hosts were probed with direct playback and a remote
 WireGuard peer. No peer handshake completed, so none of the remote tunnel

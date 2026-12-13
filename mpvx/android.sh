@@ -5,6 +5,7 @@ p=$(realpath "${PREFIX:?set PREFIX to arm64 dependencies}")
 out=${OUT:-build-android-arm64}
 mkdir -p "$out"
 export PATH="${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+export CC=aarch64-linux-android24-clang AR=llvm-ar
 export PKG_CONFIG_LIBDIR="$p/lib/pkgconfig"
 for dep in libavformat libass libcurl libplacebo; do
     pkg-config --exists "$dep" || { echo "Missing $dep"; exit 1; }
@@ -12,8 +13,8 @@ done
 pkg-config --atleast-version=62.12.102 libavformat
 cat >"$out/toolchain.ini" <<'CROSS'
 [binaries]
-c = 'aarch64-linux-android26-clang'
-cpp = 'aarch64-linux-android26-clang++'
+c = 'aarch64-linux-android24-clang'
+cpp = 'aarch64-linux-android24-clang++'
 ar = 'llvm-ar'
 strip = 'llvm-strip'
 pkg-config = 'pkg-config'
@@ -34,6 +35,8 @@ dest=dist/android/jniLibs/arm64-v8a
 mkdir -p "$dest"
 llvm-strip --strip-unneeded -o "$dest/libmpv.so" "$out/libmpv.so"
 llvm-readelf -l -d "$dest/libmpv.so" >dist/android/elf.txt
+llvm-nm --defined-only "$out/libmpv.so" | awk '$NF=="mpvx_wg_start" {found=1} END {exit !found}'
+awk '/NEEDED.*mpvxwg/ {exit 1}' dist/android/elf.txt
 llvm-nm -D "$dest/libmpv.so" >dist/android/symbols.txt
 grep -q ' T mpv_render_context_create$' dist/android/symbols.txt
 grep -q ' T mpv_initialize$' dist/android/symbols.txt

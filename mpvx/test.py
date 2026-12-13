@@ -98,9 +98,19 @@ with tempfile.TemporaryDirectory() as folder:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
+    Path("channels.m3u").write_text(
+        '#EXTM3U\n#EXTINF:-1 tvg-name="News, HD" group-title="A, B",News, HD\n'
+        + base + "/clip.mp4\n", encoding="utf-8")
+    title = sp.check_output([build / "mpv", "--no-config", "--load-scripts=no",
+                             "--vo=null", "--ao=null", "--frames=3", "--terminal=yes",
+                             "--term-playing-msg=title=${playlist/0/title}", "channels.m3u"],
+                            timeout=15, text=True)
+    assert "title=News, HD" in title, title
     for name in ["drop", "busy", "partial"]:
         assert "Retry 1" in play(name)
     assert 32768 in offsets, offsets
+    assert "spool unavailable" not in play("clip.mp4", "--config=yes", "--config-dir=.", "--curl-spool-size=128KiB",
+                                          "--curl-buffer-size=64KiB", "--loop-file=2")
     assert "Retry " not in play("denied", fail=True)
     play("http://proxy.invalid/movie", "--http-proxy=" + base)
     assert counts["proxied"]
@@ -131,6 +141,15 @@ with tempfile.TemporaryDirectory() as folder:
             "--no-audio", "--frames=30", "--cache-adaptive-rebuffer=yes",
             "--really-quiet", base + "/clip.mp4"], check=True, timeout=15)
     for clip in ["clip.mp4", base + "/clip.mp4"]:
+        before = counts["clip.mp4"]
         sp.run(["./preview", clip], check=True, timeout=25)
+        if clip.startswith("http:"):
+            assert counts["clip.mp4"] == before + 1, "scrubbing reopened the stream"
+    sp.run(["./preview", str(Path("clip.mp4").resolve()), "local"], check=True, timeout=25)
+    before = counts["clip.mp4"]
+    sp.run(["./preview", base + "/clip.mp4", "uncached"], check=True, timeout=25)
+    assert counts["clip.mp4"] > before + 1
+    for manifest in ["v.m3u8", "v.mpd"]:
+        sp.run(["./preview", base + "/" + manifest, "uncached"], check=True, timeout=25)
     server.shutdown()
     print("Playback and preview checks passed")

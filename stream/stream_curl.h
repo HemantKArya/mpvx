@@ -18,6 +18,14 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdatomic.h>
+#include <stdint.h>
+
+struct mp_preview_budget {
+    int64_t deadline;
+    atomic_int bytes;
+    int opens;
+};
 
 #include "config.h"
 

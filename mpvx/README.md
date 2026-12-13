@@ -1,6 +1,6 @@
 # mpvx for Prexa
 
-[Project overview](../README.md) ? [Platform packages and release checks](RELEASE.md) ? [Playback measurements](results/README.md)
+[Project overview](../README.md) | [Platform packages and release checks](RELEASE.md) | [Playback measurements](results/README.md)
 
 mpvx is based on upstream mpv commit `55de5f1627`. The CLI and libmpv
 use the same curl worker and demuxers. The Rust module schedules retries
@@ -18,9 +18,12 @@ an isolated /tmp and writes /opt/mpvx. Use Rust 1.85+ and Meson 1.3+.
     meson setup build -Dmpvx=true -Dlibcurl=enabled -Dbuildtype=release -Dtests=true
     ninja -C build
     bash mpvx/check.sh
+    ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x180:rate=24 -t 6 -c:v libx264 -g 24 -movflags faststart build/wg.mp4
+    LD_LIBRARY_PATH=/opt/mpvx/lib python3 mpvx/test-http3.py
     bash mpvx/package.sh
 
-The two Linux x86_64 archives in dist contain the CLI and the SDK separately.
+Linux x64 and ARM64 builds produce CLI and SDK archives plus an AppImage.
+Packaging requires curl and squashfs-tools. The AppImage still requires a compatible host ABI.
 Set LD_LIBRARY_PATH to the absolute path of the extracted lib directory.
 These are development artifacts for compatible systems with the system
 dependencies installed. Check ldd, bundle license notices and meet source
@@ -70,9 +73,7 @@ selection rules apply. FFmpeg does not reliably preserve adaptation-set
 identity. Leave this off for multicamera, HDR/SDR mixes, live or DRM content.
 These switches can briefly interrupt playback. Both options default to off.
 
-## Embedded WireGuard
-
-### Embed mpvx in an app
+## Embed mpvx in an app
 
 Use the platform SDK from the [artifact list](../README.md#pick-an-artifact).
 Link against its libmpv and include `<mpv/client.h>`. Flutter, Rust, Python
@@ -85,7 +86,7 @@ app bundle so the `wireguard-config` option is available.
 | Linux | SDK `libmpv.so.2` and its dependencies. Configure your loader path or RPATH to find the bundled libraries. |
 | Windows | SDK `libmpv-2.dll` for the app architecture. Use the SDK import library when linking at build time, or load the DLL through FFI. |
 | macOS | Apple Silicon SDK dylib and its dependencies. Make the dylib available to the app at runtime. |
-| Android | Put both `libmpv.so` and `libmpvxwg.so` in `src/main/jniLibs/<abi>/` for each ABI you ship. Declare the `android.permission.INTERNET` permission. Loading libmpv also loads its WireGuard dependency. |
+| Android | Put `libmpv.so` in `src/main/jniLibs/<abi>/` for each ABI you ship. Declare the `android.permission.INTERNET` permission. WireGuard is linked into this library. |
 | iOS | Link `libmpvx.xcframework` into the app target and include the system frameworks listed in the [release guide](RELEASE.md#mobile). For FFI, resolve the statically linked libmpv symbols from the app process. |
 
 Apps that draw the video themselves should use the libmpv render API
@@ -122,6 +123,8 @@ int open_media(const char *url, const char *profile_path, mpv_handle **out)
     return 0;
 }
 ```
+
+## Embedded WireGuard
 
 Pass the absolute path to an app-private WireGuard profile and keep its
 private key out of logs. Pass `NULL` to use ordinary networking. Call this
@@ -169,8 +172,8 @@ requirements, and validation status.
 - **Android:** Run `bash mpvx/mobile.sh <target>` on Linux with the Android
   NDK and matching rustup target. The targets are `aarch64-linux-android`,
   `armv7-linux-androideabi`, `i686-linux-android`, and `x86_64-linux-android`.
-  The archive contains `sdk/jniLibs/<abi>/libmpv.so`, the required
-  `libmpvxwg.so`, and C headers.
+  The archive contains `sdk/jniLibs/<abi>/libmpv.so`, with embedded WireGuard
+  and C headers.
 - **iOS:** Run the same script on macOS with Xcode for
   `aarch64-apple-ios`, `aarch64-apple-ios-sim`, or `x86_64-apple-ios`.
   The workflow combines the simulator slices and packages the device and
@@ -197,6 +200,8 @@ dashes. For more buffering on intermittent connections, use
 Tune per bitrate and device. Packet limits exclude decoder surfaces, filters,
 audio, OS buffers and per-transfer curl allocations. Repeated underruns within
 30 seconds raise the resume threshold up to six seconds. Seeking resets it.
+The HTTP ring keeps consumed bytes until overwritten. Seeks within the ring
+reuse those bytes without reconnecting or allocating a second buffer.
 Read demuxer-cache-state as MPV_FORMAT_NODE. Draw each seekable-ranges entry
 separately. seekable-ahead and seekable-behind give seconds within the range
 containing the playhead, absent when unknown. A cached seek may still need
@@ -220,18 +225,56 @@ Poll mpvx-net-stats as a JSON string. active means an open curl stream,
 http-version is the last opened version (10/11/20/30 or 0), and retries
 counts scheduled attempts across the lifetime of this player.
 
+## HTTP cache and mobile transport
+
+Set `--curl-spool-size=64MiB` to retain complete 64 KiB blocks for seekable
+HTTP responses without explicit byte bounds. The limit applies per stream,
+up to 1 GiB. The default is zero. The file is unlinked after opening. If the
+platform denies this or there is no cache directory (including --no-config),
+playback continues in RAM. CRC failures fall back to a fresh range request.
+Avoid combining this with cache-on-disk on storage-constrained devices.
+Use `--curl-http-version=3` to attempt HTTP/3 for direct HTTPS with TCP
+fallback. Use `3only` for diagnostics on an HTTP/3 endpoint. Explicit
+proxies and the embedded TCP-only WireGuard route use normal TCP negotiation
+in mode 3. Check `mpvx-net-stats` for 30 to verify actual HTTP/3.
+Linux CI tests a certificate-verified local HTTP/3-only origin. Mobile
+builds use OpenSSL QUIC, nghttp3 and nghttp2. Windows and macOS depend on
+the features of the linked libcurl.
+
+## Rust extensions
+
+Install Cargo alongside rustc. The locked mpvx/rust crate is statically
+linked. It handles SIMD correlation in scaletempo2, EBML variable integers,
+EDL lengths, IPTV playlist titles and URI checks, Netscape cookie columns, JSON IPC validation
+and subtitle regex matching. Unsupported Rust regex syntax falls back to
+POSIX where available. Windows logs an invalid pattern and skips it. Existing mpv options and output formats are unchanged.
+
+In M3U playlists, commas inside double-quoted `#EXTINF` attributes are
+preserved. The first comma outside quotes starts the channel title.
+HLS and DASH media segments still use FFmpeg's demuxers.
+
 ## Scrub previews
 
-On a dedicated worker, zero-initialize mpvx_preview, call mpvx_preview_open
-once per seekable video and call mpvx_preview_get with seconds. Use the same
-proxy, headers and credentials on a separate, uninitialized mpv_create handle
-passed to open, or NULL for defaults. Never pass the playback handle. Read
-p.image as a borrowed screenshot-raw map with w, h, stride and RGBA data.
-Copy pixels before the next call if needed. Always call mpvx_preview_close,
-including after open or seek failure. Serialize all calls and coalesce queued
-pointer events to the latest position on the caller side.
+Use the active player with a selected video track. On a worker, call
+`mpv_command_ret` with `{"seek-preview-image", "12.5", NULL}` and an output
+node. On success the map contains w, h, stride, format (bgra) and data.
+Release the node with mpv_free_node_contents. No playback seek, second
+player or thumbnail files are needed. Cached frames require no new requests.
 
-This is approximate keyframe seeking in half-second buckets. Only the last
-image is retained. The second player uses its own decoder and may open more
-network connections. Avoid previews for unseekable live feeds, constrained
-devices or providers limiting concurrent sessions. No disk thumbnail index.
+The C helper replaces the old open-by-URL API. Zero-initialize
+`mpvx_preview p = {0}`, call `mpvx_preview_attach(&p, player)`, then
+`mpvx_preview_get(&p, seconds)`. Read p.image only after success. It is
+borrowed until the next request. Call `mpvx_preview_close(&p)` on file or
+video track changes and before destroying the player. This releases only
+the eight cached frames (up to 1.125 MiB of pixels). Serialize requests and
+coalesce pointer events.
+
+The result is an approximate keyframe, up to 256 by 144. A miss can briefly
+allocate a software decoder and source-sized frame. Inputs over 4096 x 2304
+pixels, unsupported codecs and unavailable keyframes can return an error.
+For local absolute paths the fallback reads a regular file using FFmpeg.
+For seekable HTTP(S) VOD with a known duration, cache misses use the player
+curl route to fetch the index or segments, including clear HLS and DASH.
+The budget per request is 4 MiB of accepted body data, ten opens and a
+2.5-second network deadline. Prefer provider storyboards if available.
+Live, encrypted, non-seekable or oversized inputs may yield no thumbnail.

@@ -48,11 +48,10 @@ handle, run the command below before loadfile, then set any per-title overrides.
     int result = mpv_command(player, fast);
 
 The profile sets vd-lavc-threads=2 and demuxer-lavf-fast-start=yes. The latter
-skips the MPEG-TS duration tail scan over the network and limits the default
-stream analysis window to 250 ms on network TS, HLS and DASH inputs with at
-most one program. Playback can start with an unknown duration or miss a
-late track. Use the normal profile for archival transport streams and for
-high-resolution software decoding on machines that need more threads.
+keeps normal duration probing for seekable MPEG-TS recordings. It uses a
+250 ms analysis window for non-seekable network TS and for network HLS
+and DASH with at most one program. Playback can miss a late track. Use the normal
+profile for high-resolution software decoding on machines that need more threads.
 Settings persist on that handle. To return to the original defaults set
 demuxer-lavf-fast-start=no and vd-lavc-threads=0. Do not enable initial
 cache pause for minimum latency.
@@ -211,7 +210,8 @@ For a direct endless MPEG-TS endpoint only, try --curl-live-reconnect=yes.
 It opens a fresh stream after EOF or a transient failure. Expect discontinuities
 and possible repeats. Leave off for VOD, radio metadata and playlists. Nested
 segments never use live restart. Seekable retries resume at the first missing
-byte. Retry budgets reset after 64 KiB of progress. HTTP 408, 429, 500, 502,
+byte. For seekable files, 64 KiB of progress replenishes the retry budget.
+A live response must also stay open for at least 30 seconds. HTTP 408, 429, 500, 502,
 503 and 504 are retryable. Retry-After above ten seconds stops the retry.
 No automatic credential refresh or playlist recreation is attempted.
 
@@ -245,9 +245,9 @@ the features of the linked libcurl.
 
 Install Cargo alongside rustc. The locked mpvx/rust crate is statically
 linked. It handles SIMD correlation in scaletempo2, EBML variable integers,
-EDL lengths, IPTV playlist titles and URI checks, Netscape cookie columns, JSON IPC validation
-and subtitle regex matching. Unsupported Rust regex syntax falls back to
-POSIX where available. Windows logs an invalid pattern and skips it. Existing mpv options and output formats are unchanged.
+EDL lengths, IPTV playlist titles and URI checks, and Netscape cookie
+columns. Windows uses Rust for subtitle regex matching. Platforms with
+POSIX regex keep mpv's existing matching rules. IPC uses mpv's JSON parser.
 
 In M3U playlists, commas inside double-quoted `#EXTINF` attributes are
 preserved. The first comma outside quotes starts the channel title.

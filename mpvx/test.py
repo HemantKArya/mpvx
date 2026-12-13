@@ -1,8 +1,10 @@
 """Local playback checks. Run from the repository root after building."""
 import collections
 import http.server
+import json
 import os
 from pathlib import Path
+import socket
 import subprocess as sp
 import tempfile
 import threading
@@ -23,6 +25,18 @@ class Origin(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         key = Path(url.path).name
         counts[key] += 1
+        if key in ("linear-finite", "live-loop"):
+            data = Path("recording.ts").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp2t")
+            if key == "linear-finite":
+                self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if key == "live":
             self.send_response(200)
             self.send_header("Content-Type", "video/mp2t")
@@ -93,6 +107,9 @@ with tempfile.TemporaryDirectory() as folder:
     for opts in [["-hls_time", "1", "v.m3u8"], ["-seg_duration", "1", "v.mpd"]]:
         run_ffmpeg(["ffmpeg", "-loglevel", "error", "-i", "clip.mp4", "-c", "copy",
                 *opts], check=True)
+    run_ffmpeg(["ffmpeg", "-loglevel", "error", "-i", "clip.mp4", "-c", "copy",
+                "recording.ts"], check=True)
+    assert Path("recording.ts").stat().st_size > 65536
     sp.run(["cc", "-I" + str(root / "include"), root / "mpvx/test-preview.c",
             "-L" + str(build), "-Wl,-rpath," + str(build), "-lmpv", "-o", "preview"], check=True)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
@@ -118,9 +135,22 @@ with tempfile.TemporaryDirectory() as folder:
     assert "Retry 1" in play("stall", "--curl-stall-timeout=1")
     assert "Retry 1" in play("live", "--curl-live-reconnect=yes", "--length=2")
     assert counts["live"] >= 2
+    assert "Retry " not in play("linear-finite", "--curl-live-reconnect=yes")
+    assert counts["linear-finite"] == 1
+    loop = play("live-loop", "--curl-live-reconnect=yes")
+    assert "Retry 2" in loop and counts["live-loop"] == 3, loop
     assert "Retry 1" in play("v.m3u8")
     assert counts["v1.ts"] >= 2
     play("v.mpd")
+    for name in ["recording.ts", "v.m3u8", "v.mpd"]:
+        result = play(name, "--profile=stream-fast", "--frames=3", "--msg-level=all=info",
+                      "--term-playing-msg=timeline=${=duration}/${seekable}")
+        timeline = next((line.removeprefix("timeline=")
+                         for line in result.splitlines()
+                         if line.startswith("timeline=")), None)
+        assert timeline is not None, result
+        duration, seekable = timeline.split("/")
+        assert 3.8 <= float(duration) <= 4.2 and seekable == "yes", result
     proc = sp.Popen([build / "mpv", "--no-config", "--vo=null", "--ao=null",
                          "--curl-enabled=yes", base + "/limit"],
                         stdout=sp.DEVNULL, stderr=sp.DEVNULL)
@@ -137,9 +167,17 @@ with tempfile.TemporaryDirectory() as folder:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-    sp.run(["xvfb-run", "-a", build / "mpv", "--no-config", "--vo=x11",
-            "--no-audio", "--frames=30", "--cache-adaptive-rebuffer=yes",
-            "--really-quiet", base + "/clip.mp4"], check=True, timeout=15)
+    Path("filter.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:00,500\nalpha\nomega\n\n"
+        "2\n00:00:00,500 --> 00:00:01,000\nalpha beta omega\n", encoding="utf-8")
+    subtitles = sp.check_output(
+        ["xvfb-run", "-a", build / "mpv", "--no-config", "--vo=x11",
+         "--no-audio", "--frames=30", "--cache-adaptive-rebuffer=yes",
+         "--sub-file=filter.srt", "--sub-filter-regex-plain=yes",
+         "--sub-filter-regex-warn=yes", "--sub-filter-regex-append=alpha[^x]+omega",
+         base + "/clip.mp4"], text=True, stderr=sp.STDOUT, timeout=15)
+    assert "drop: 'alpha beta omega'" in subtitles, subtitles
+    assert subtitles.count("=> drop:") == 1, subtitles
     for clip in ["clip.mp4", base + "/clip.mp4"]:
         before = counts["clip.mp4"]
         sp.run(["./preview", clip], check=True, timeout=25)
@@ -152,4 +190,25 @@ with tempfile.TemporaryDirectory() as folder:
     for manifest in ["v.m3u8", "v.mpd"]:
         sp.run(["./preview", base + "/" + manifest, "uncached"], check=True, timeout=25)
     server.shutdown()
+    ipc = Path("test-ipc.sock").resolve()
+    with sp.Popen([build / "mpv", "--no-config", "--idle=yes",
+                   "--input-ipc-server=" + str(ipc)],
+                  stdout=sp.DEVNULL, stderr=sp.DEVNULL) as player:
+        try:
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(3)
+                for _ in range(50):
+                    try:
+                        client.connect(str(ipc))
+                        break
+                    except (FileNotFoundError, ConnectionRefusedError):
+                        time.sleep(0.05)
+                else:
+                    raise AssertionError("IPC socket did not start")
+                with client.makefile("rb") as replies:
+                    client.sendall(b'{command=["get_property","idle-active",],request_id=7,}\n')
+                    reply = json.loads(replies.readline())
+                    assert reply == {"data": True, "request_id": 7, "error": "success"}, reply
+        finally:
+            player.terminate()
     print("Playback and preview checks passed")

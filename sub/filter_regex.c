@@ -15,11 +15,10 @@
 
 struct priv {
     int offset;
-#if HAVE_MPVX
-    void **safe;
-#endif
 #if HAVE_POSIX
     regex_t *regexes;
+#else
+    void **safe;
 #endif
     int num_regexes;
 };
@@ -41,17 +40,6 @@ static bool rf_init(struct sd_filter *ft)
 #if HAVE_POSIX
         MP_TARRAY_GROW(p, p->regexes, p->num_regexes);
         regex_t *preg = &p->regexes[p->num_regexes];
-#endif
-
-#if HAVE_MPVX
-        MP_TARRAY_GROW(p, p->safe, p->num_regexes);
-        p->safe[p->num_regexes] = mpvx_re_new(item);
-        if (p->safe[p->num_regexes]) {
-            p->num_regexes++;
-            continue;
-        }
-#endif
-#if HAVE_POSIX
         int err = regcomp(preg, item, REG_ICASE | REG_EXTENDED | REG_NOSUB | REG_NEWLINE);
         if (err) {
             char errbuf[512];
@@ -59,11 +47,15 @@ static bool rf_init(struct sd_filter *ft)
             MP_ERR(ft, "Regular expression error: '%s'\n", errbuf);
             continue;
         }
-
-        p->num_regexes += 1;
 #else
-        MP_ERR(ft, "Invalid or oversized regular expression.\n");
+        MP_TARRAY_GROW(p, p->safe, p->num_regexes);
+        p->safe[p->num_regexes] = mpvx_re_new(item);
+        if (!p->safe[p->num_regexes]) {
+            MP_ERR(ft, "Invalid or oversized regular expression.\n");
+            continue;
+        }
 #endif
+        p->num_regexes++;
     }
 
     if (!p->num_regexes)
@@ -78,14 +70,10 @@ static void rf_uninit(struct sd_filter *ft)
     struct priv *p = ft->priv;
 
     for (int n = 0; n < p->num_regexes; n++) {
-#if HAVE_MPVX
-        if (p->safe[n]) {
-            mpvx_re_free(p->safe[n]);
-            continue;
-        }
-#endif
 #if HAVE_POSIX
         regfree(&p->regexes[n]);
+#else
+        mpvx_re_free(p->safe[n]);
 #endif
     }
 }
@@ -101,16 +89,10 @@ static struct demux_packet *rf_filter(struct sd_filter *ft,
         sd_ass_to_plaintext(&text, text);
 
     for (int n = 0; n < p->num_regexes; n++) {
-        int err = REG_NOMATCH;
-#if HAVE_MPVX
-        if (p->safe[n])
-            err = mpvx_re_match(p->safe[n], text) ? 0 : REG_NOMATCH;
-#endif
 #if HAVE_POSIX
-#if HAVE_MPVX
-        if (!p->safe[n])
-#endif
-            err = regexec(&p->regexes[n], text, 0, NULL, 0);
+        int err = regexec(&p->regexes[n], text, 0, NULL, 0);
+#else
+        int err = mpvx_re_match(p->safe[n], text) ? 0 : REG_NOMATCH;
 #endif
         if (err == 0) {
             int level = ft->opts->rf_warn ? MSGL_WARN : MSGL_V;

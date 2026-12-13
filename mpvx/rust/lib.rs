@@ -58,7 +58,7 @@ pub unsafe extern "C" fn mpvx_edl_len(p: *const u8, n: usize, skip: *mut usize) 
     len as i32
 }
 
-// Return the consumed line length, including the terminator if present.
+// Consume a line ending, but leave the C string terminator for the caller.
 #[no_mangle]
 pub unsafe extern "C" fn mpvx_cookie(p: *const u8, n: usize, cols: *mut *const u8) -> usize {
     let s = bytes(p, n);
@@ -66,7 +66,7 @@ pub unsafe extern "C" fn mpvx_cookie(p: *const u8, n: usize, cols: *mut *const u
         .iter()
         .position(|&b| matches!(b, 0 | 10 | 13))
         .unwrap_or(s.len());
-    let used = (end + 1).min(n);
+    let used = end + usize::from(matches!(s.get(end), Some(b'\r' | b'\n')));
     let line = s[..end].strip_prefix(b"#HttpOnly_").unwrap_or(&s[..end]);
     if cols.is_null() || line.starts_with(b"#") {
         return used;
@@ -141,12 +141,6 @@ pub unsafe extern "C" fn mpvx_playlist_uri(p: *const u8, n: usize) -> bool {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mpvx_json_valid(s: *const c_char) -> bool {
-    !s.is_null()
-        && serde_json::from_slice::<serde::de::IgnoredAny>(CStr::from_ptr(s).to_bytes()).is_ok()
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn mpvx_re_new(pattern: *const c_char) -> *mut Regex {
     if !pattern.is_null() {
         if let Ok(s) = CStr::from_ptr(pattern).to_str() {
@@ -190,7 +184,6 @@ fn kernels() {
         let re = mpvx_re_new(c"^hello$".as_ptr());
         assert!(mpvx_re_match(re, c"a\nHELLO".as_ptr()));
         mpvx_re_free(re);
-        assert!(!mpvx_json_valid(c"[1,]".as_ptr()));
         let line = b"#HttpOnly_.test\tTRUE\t/\tTRUE\t0\tname\tvalue\n";
         let mut cols = [std::ptr::null(); 7];
         assert_eq!(
@@ -198,6 +191,12 @@ fn kernels() {
             line.len()
         );
         assert_eq!(slice::from_raw_parts(cols[0], 5), b".test");
+        assert_eq!(slice::from_raw_parts(cols[6], 5), b"value");
+        let no_newline = b".test\tTRUE\t/\tFALSE\t0\tname\tvalue\0";
+        assert_eq!(
+            mpvx_cookie(no_newline.as_ptr(), no_newline.len(), cols.as_mut_ptr()),
+            no_newline.len() - 1
+        );
         assert_eq!(slice::from_raw_parts(cols[6], 5), b"value");
     }
 }

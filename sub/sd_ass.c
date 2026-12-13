@@ -1264,8 +1264,15 @@ bstr sd_ass_pkt_text(struct sd_filter *ft, struct demux_packet *pkt, int offset)
 
 bstr sd_ass_to_plaintext(char **out, const char *in)
 {
-    bstr b = {*out};
+    // Appending writes a terminator after each character, so aliased input
+    // cannot be read from the same buffer while converting it.
+    bool in_place = *out == in;
+    bstr b = {in_place ? NULL : *out};
     ass_to_plaintext(&b, in);
+    if (in_place)
+        talloc_free(*out);
+    if (!b.start)
+        b.start = talloc_strdup(NULL, "");
     *out = b.start;
     return b;
 }

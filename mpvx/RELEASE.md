@@ -140,8 +140,8 @@ replies from sit-server on UDP ports 2408, 443, 500 and 1701.
 
 For a fixed timeline use duration and seekable. Do not use the end of
 demuxer-cache-state.seekable-ranges or cache-duration as total duration.
-If duration is unknown, display elapsed time until metadata arrives. Disable
-stream-fast for finite MPEG-TS when duration matters. Check HTTP 206 and
+If duration is unknown, display elapsed time until metadata arrives.
+Check HTTP 206 and
 Content-Range on range requests, playlist end markers and MPD type when a
 proxy changes seekability. The player cannot infer a reliable total from
 an open-ended response. The Android x86 build disables FFmpeg assembly

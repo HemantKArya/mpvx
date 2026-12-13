@@ -1506,13 +1506,12 @@ static int demux_open_lavf(demuxer_t *demuxer, enum demux_check check)
     if (demuxer->opts->index_mode != 1)
         avfc->flags |= AVFMT_FLAG_IGNIDX;
 
-    // Do not spend a round trip and a tail download estimating a transport
-    // stream's duration before displaying video. Preserve explicit overrides.
-    if (lavfdopts->fast_start && priv->stream->is_network) {
-        bool ts = !strcmp(priv->avif->name, "mpegts");
-        if (ts)
-            avfc->skip_estimate_duration_from_pts = 1;
-    }
+    // A seekable transport stream can be a finite recording. Keep FFmpeg's
+    // normal duration probe so it can read timestamps near the end.
+    bool ts = !strcmp(priv->avif->name, "mpegts");
+    bool fast_ts = ts && !priv->stream->seekable;
+    if (lavfdopts->fast_start && priv->stream->is_network && fast_ts)
+        avfc->skip_estimate_duration_from_pts = 1;
 
     if (lavfdopts->probesize) {
         if (av_opt_set_int(avfc, "probesize", lavfdopts->probesize, 0) < 0)
@@ -1654,7 +1653,7 @@ static int demux_open_lavf(demuxer_t *demuxer, enum demux_check check)
 
     // Multivariant playlists need a full probe to discover secondary audio.
     if (lavfdopts->fast_start && priv->stream->is_network &&
-        (!strcmp(priv->avif->name, "mpegts") || priv->format_hack.nested_network) &&
+        (fast_ts || priv->format_hack.nested_network) &&
         avfc->nb_programs <= 1 && !avfc->max_analyze_duration)
         avfc->max_analyze_duration = AV_TIME_BASE / 4;
 

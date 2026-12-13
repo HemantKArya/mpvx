@@ -201,6 +201,7 @@ struct priv {
     uint64_t request_received; // bytes received in the current request
     uint64_t request_end;      // exclusive byte cap (0 = unbounded)
     int retry_count;           // consecutive failed attempts at request_start
+    int64_t request_started;   // monotonic time of the current transfer
     struct priv *next_retry;
     int64_t retry_at;
     bool transient;
@@ -724,7 +725,9 @@ static void on_http_header(struct priv *p, struct bstr line)
     p->seekable = !compressed && !mp_icy_active(p->icy) &&
                   (resp == 206 || accept_ranges);
 
-    if (p->seekable) {
+    // A linear HTTP file can have a known size even without byte ranges.
+    // Retain it so live reconnect cannot replay the completed file.
+    if (!compressed && !mp_icy_active(p->icy)) {
         // Content-Range carries the full size on a partial response. On any
         // non-206 success code use Content-Length.
         int64_t total = range_total;
@@ -918,6 +921,7 @@ static void start_request(struct priv *p)
         return;
     }
     p->active = true;
+    p->request_started = mp_time_ns();
 }
 
 static void log_curl_error(struct priv *p, const char *what, CURLcode code)
@@ -946,11 +950,14 @@ static void on_done(struct priv *p, CURLcode code)
     bool retry = p->transient || (!p->reply_rejected &&
                  (is_recoverable_error(code) || (live && code == CURLE_OK)));
     if (!aborted && retry && (!p->probed || p->seekable || live)) {
-        if (p->request_received >= 65536)
+        int64_t now = mp_time_ns();
+        // A short live response can replay the same bytes. Replenish its
+        // retry budget only after a transfer that stayed open for a while.
+        if (p->request_received >= 65536 &&
+            (!live || now - p->request_started >= MP_TIME_S_TO_NS(30)))
             p->retry_count = 0;
         curl_off_t after = 0;
         curl_easy_getinfo(p->curl, CURLINFO_RETRY_AFTER, &after);
-        int64_t now = mp_time_ns();
         uint32_t delay = mpvx_delay_ms(p->retry_count, now, after);
         if (delay && p->retry_count < p->opts->max_retries) {
             p->request_start = live ? 0 : p->request_start + p->request_received;

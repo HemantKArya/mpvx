@@ -4118,8 +4118,9 @@ Demuxer
     some checks. Give the demuxer name as printed by ``--demuxer=help``.
 
 ``--demuxer-lavf-fast-start=<yes|no>``
-    Skip network MPEG-TS duration scans and use 250 ms automatic analysis
-    for network TS, DASH and HLS with at most one program. Default no.
+    Skip non-seekable network MPEG-TS duration scans and use 250 ms automatic
+    analysis for non-seekable network TS and for network DASH and HLS with
+    at most one program. Seekable MPEG-TS keeps the normal probe. Default no.
     Late tracks or duration may be missing. The stream-fast profile also
     sets two decoder threads.
 

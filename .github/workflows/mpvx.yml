@@ -85,7 +85,7 @@ jobs:
         env:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
         run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mpvx/tunnel/go.mod
           cache-dependency-path: mpvx/tunnel/go.sum
@@ -138,7 +138,7 @@ jobs:
         env:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
         run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mpvx/tunnel/go.mod
           cache-dependency-path: mpvx/tunnel/go.sum
@@ -175,7 +175,7 @@ jobs:
         env:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
         run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mpvx/tunnel/go.mod
           cache-dependency-path: mpvx/tunnel/go.sum
@@ -233,7 +233,7 @@ jobs:
         env:
           UPSTREAM_TAG: ${{ needs.source.outputs.upstream_tag }}
         run: bash mpvx/apply-upstream.sh "$UPSTREAM_TAG"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mpvx/tunnel/go.mod
           cache-dependency-path: mpvx/tunnel/go.sum

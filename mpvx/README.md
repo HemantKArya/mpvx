@@ -4,6 +4,14 @@ This branch starts from the official mpv v0.42.0 release. It adds two
 features, enabled together by passing `-Dmpvx=true -Dlibcurl=enabled` to Meson.
 The public libmpv ABI and normal playback defaults come from upstream mpv.
 
+## Android embedding
+
+Android SDKs export `mpv_lavc_set_java_vm` from `libmpv.so`. Call it with the
+process JavaVM pointer before playback to enable Android Surface rendering and
+MediaCodec. Media Kit calls it through its Android helper. FFmpeg is linked
+into `libmpv.so`, so apps can package that library with their JNI helper.
+The Android build checks this export in the stripped library for each ABI.
+
 ## Scrub previews
 
 From a worker, call `mpv_command_ret` on the active handle with

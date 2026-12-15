@@ -209,6 +209,11 @@ if [[ $system = android ]]; then
     dest=$work/sdk/jniLibs/$abi
     mkdir -p "$dest"
     llvm-strip --strip-unneeded -o "$dest/libmpv.so" "$out/libmpv.so"
+    if ! llvm-nm --dynamic --defined-only "$dest/libmpv.so" |
+        awk '$NF == "mpv_lavc_set_java_vm" { found = 1 } END { exit !found }'; then
+        echo "Android SDK for $abi is missing the Media Kit Java VM entry point" >&2
+        exit 1
+    fi
     llvm-nm --defined-only "$out/libmpv.so" | awk '$NF=="mpvx_wg_start" {found=1} END {exit !found}'
     llvm-readelf -d "$dest/libmpv.so" | awk '/NEEDED.*mpvxwg/ {exit 1}'
     llvm-readelf -l "$dest"/*.so | awk '$1=="LOAD" && $NF!="0x4000" && $NF!="0x10000" {exit 1}'

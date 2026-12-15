@@ -23,6 +23,7 @@
 #include <stdlib.h>
 
 #include "jni.h"
+#include "mpv/client.h"
 #include "mpv_talloc.h"
 #include "osdep/threads.h"
 
@@ -30,6 +31,11 @@ static JavaVM *java_vm;
 static pthread_key_t current_env;
 static mp_once once = MP_STATIC_ONCE_INITIALIZER;
 static mp_static_mutex lock = MP_STATIC_MUTEX_INITIALIZER;
+
+int mpv_lavc_set_java_vm(void *vm)
+{
+    return av_jni_set_java_vm(vm, NULL);
+}
 
 static void jni_detach_env(void *data)
 {

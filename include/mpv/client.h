@@ -1734,6 +1734,15 @@ MPV_EXPORT mpv_event *mpv_wait_event(mpv_handle *ctx, double timeout);
  */
 MPV_EXPORT void mpv_wakeup(mpv_handle *ctx);
 
+#ifdef __ANDROID__
+/**
+ * Register the process JavaVM with FFmpeg for Android Surface rendering and
+ * MediaCodec. Pass the JavaVM pointer obtained through JNI before starting
+ * playback. Returns zero on success or a negative FFmpeg error code.
+ */
+MPV_EXPORT int mpv_lavc_set_java_vm(void *vm);
+#endif
+
 /**
  * Set a custom function that should be called when there are new events. Use
  * this if blocking in mpv_wait_event() to wait for new events is not feasible.
